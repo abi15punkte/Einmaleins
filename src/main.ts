@@ -625,9 +625,16 @@ async function bootstrapApp(): Promise<void> {
 
   initHighscoreFlow();
   refreshManagedStudentIdentity();
-  flushPendingHighscores();
   renderStartScreen();
   document.getElementById("startup-loading-screen")?.remove();
+  // Auth & offene Syncs nicht-blockierend im Hintergrund vorwaermen (lazy chunk),
+  // damit der Startscreen klein bleibt und der Highscore-Button am Spielende sofort reagiert.
+  void import("./firebase")
+    .then(({ ensureFirebaseAuth }) => ensureFirebaseAuth())
+    .then(() => flushPendingHighscores())
+    .catch(() => {
+      flushPendingHighscores();
+    });
 }
 
 void bootstrapApp();

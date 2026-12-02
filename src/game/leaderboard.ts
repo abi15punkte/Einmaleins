@@ -261,6 +261,10 @@ function invalidateLeaderboardCaches(): void {
   latestAllLeaderboardEntries = null;
 }
 
+export function getCachedLeaderboardEntries(): LeaderboardEntry[] | null {
+  return latestLeaderboardEntries;
+}
+
 function applyLeaderboardPortraits(): void {
   if (typeof document === "undefined" || !latestLeaderboardEntries) return;
 

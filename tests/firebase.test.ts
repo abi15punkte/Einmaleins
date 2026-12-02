@@ -21,7 +21,8 @@ vi.mock("firebase/app", () => ({
 }));
 
 vi.mock("firebase/firestore", () => ({
-  getFirestore: () => ({})
+  getFirestore: () => ({}),
+  initializeFirestore: () => ({})
 }));
 
 vi.mock("firebase/auth", () => ({

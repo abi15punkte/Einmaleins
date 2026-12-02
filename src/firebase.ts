@@ -1,5 +1,5 @@
 import { getApps, initializeApp } from "firebase/app";
-import { getFirestore } from "firebase/firestore";
+import { getFirestore, initializeFirestore } from "firebase/firestore";
 import {
   getAuth,
   signInAnonymously,
@@ -19,7 +19,16 @@ const firebaseConfig = {
 
 const firebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
 
-export const db = getFirestore(firebaseApp);
+// Auto-detect long-polling prevents 10-30s WebChannel stalls on iPadOS Safari and school proxies.
+export const db = (() => {
+  try {
+    return initializeFirestore(firebaseApp, {
+      experimentalAutoDetectLongPolling: true
+    });
+  } catch {
+    return getFirestore(firebaseApp);
+  }
+})();
 export const auth = getAuth(firebaseApp);
 
 let signInPromise: Promise<User> | null = null;

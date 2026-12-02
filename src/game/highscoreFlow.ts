@@ -1,6 +1,6 @@
 import { loadPersonalHighscore, loadStudentIdentity } from "./highscore";
 import { highestUnlockedFrame, type LeaderboardEntry } from "./frameUnlocks";
-import { createLeaderboardClient } from "./leaderboard";
+import { createLeaderboardClient, getCachedLeaderboardEntries } from "./leaderboard";
 
 const CLASS_MASCOT = (className: string | null): string =>
   /^(M(?:[1-9]|1[0-6]))$/i.test(className ?? "")
@@ -351,18 +351,37 @@ async function submitPersonalHighscore(button: HTMLButtonElement, status: HTMLEl
     return;
   }
 
+  let openedFromCache = false;
+  const cachedEntries = getCachedLeaderboardEntries();
+  if (cachedEntries && cachedEntries.length > 0) {
+    renderOverlay(cachedEntries, student.studentId);
+    const overlayStatus = document.querySelector<HTMLElement>(".school-highscore-overlay .school-highscore-status");
+    if (overlayStatus && personalBest) {
+      overlayStatus.textContent = "Dein persönlicher Rekord wird eingetragen …";
+    }
+    openedFromCache = true;
+  }
+
   try {
     if (personalBest) {
       await client.submit(personalBest, true);
     }
     const entries = await client.top(false);
-    renderOverlay(entries, student.studentId);
+    if (!openedFromCache || document.querySelector<HTMLElement>(".school-highscore-overlay")) {
+      renderOverlay(entries, student.studentId);
+    }
     status.textContent = "Highscoreliste geladen. Zum Ergebnis zurück mit „×“.";
   } catch (error) {
-    status.textContent = error instanceof Error
+    const message = error instanceof Error
       ? error.message
       : "Der Highscore konnte nicht übertragen werden.";
-    triggerHighscoreSubmitErrorShake(action);
+    const overlayStatus = document.querySelector<HTMLElement>(".school-highscore-overlay .school-highscore-status");
+    if (openedFromCache && overlayStatus) {
+      overlayStatus.textContent = `Fehler beim Eintragen: ${message}`;
+    } else {
+      status.textContent = message;
+      triggerHighscoreSubmitErrorShake(action);
+    }
   } finally {
     button.disabled = false;
   }
