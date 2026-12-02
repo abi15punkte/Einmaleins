@@ -431,8 +431,24 @@ function renderTeacherLogin(overlay: HTMLElement, onAuthenticated: () => void): 
     try {
       await signInTeacher(emailInput.value.trim(), passwordInput.value);
       onAuthenticated();
-    } catch {
-      errorBox.textContent = "Anmeldung fehlgeschlagen. Bitte Zugangsdaten prüfen.";
+    } catch (error) {
+      const code = error && typeof error === "object" && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : "";
+      if (
+        code === "auth/invalid-credential"
+        || code === "auth/wrong-password"
+        || code === "auth/user-not-found"
+        || code === "auth/invalid-email"
+      ) {
+        errorBox.textContent = "Anmeldung fehlgeschlagen. Bitte Zugangsdaten prüfen.";
+      } else if (code === "auth/too-many-requests") {
+        errorBox.textContent = "Zu viele Fehlversuche. Bitte kurz warten und erneut versuchen.";
+      } else if (code) {
+        errorBox.textContent = `Anmeldung fehlgeschlagen (${code}).`;
+      } else {
+        errorBox.textContent = "Anmeldung fehlgeschlagen. Bitte Verbindung und Zugangsdaten prüfen.";
+      }
       submitButton.disabled = false;
     }
   });

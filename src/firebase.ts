@@ -9,7 +9,7 @@ import {
 } from "firebase/auth";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyD_XSqPcXXNNFnv06_07NVCP532seo8DI",
+  apiKey: "AIzaSyD_XSqPxCXXNFNnvOG_07NVCP532seo8DI",
   authDomain: "einmaleins-c04f9.firebaseapp.com",
   projectId: "einmaleins-c04f9",
   storageBucket: "einmaleins-c04f9.firebasestorage.app",
