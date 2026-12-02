@@ -54,19 +54,16 @@ service cloud.firestore {
 
     // Teacher authorization:
     // Requires Email/Password sign-in AND either:
-    //   1. UID in the explicit allowlist below, OR
+    //   1. UID in the explicit allowlist below (additional teacher UIDs from
+    //      Firebase Console -> Authentication -> Users can be added here), OR
     //   2. Firebase Auth custom claim `teacher == true` (set via Admin SDK).
-    //
-    // SETUP REQUIRED: Replace 'REPLACE_WITH_TEACHER_UID' with the real teacher UID
-    // from Firebase Console -> Authentication -> Users before using teacher mode.
-    // This placeholder string cannot accidentally match a real Firebase Auth UID.
     function isTeacher() {
       return isAuthenticated()
         && 'firebase' in request.auth.token
         && request.auth.token.firebase.get('sign_in_provider', '') == 'password'
         && (
           request.auth.uid in [
-            'REPLACE_WITH_TEACHER_UID'
+            'eDS0w8nhr8g7TZB4IgmKhurSnbh1'
           ]
           || request.auth.token.get('teacher', false) == true
         );
