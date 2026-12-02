@@ -6,7 +6,22 @@ import { pointsForCorrectAnswer } from "./scoring";
 import { multiply, type Task } from "./tasks";
 import type { RandomSource } from "./shuffle";
 
-export const GAME_DURATION_MS = 10 * 60 * 1000;
+const DEFAULT_GAME_DURATION_MS = 10 * 60 * 1000;
+const MIN_GAME_DURATION_MS = 5_000;
+const MAX_GAME_DURATION_MS = 60 * 60 * 1000;
+
+function resolveGameDurationMs(): number {
+  const raw = typeof import.meta !== "undefined" ? import.meta.env?.VITE_GAME_DURATION_MS : undefined;
+  if (typeof raw === "string" && raw.trim() !== "") {
+    const parsed = Number(raw);
+    if (Number.isFinite(parsed) && parsed >= MIN_GAME_DURATION_MS && parsed <= MAX_GAME_DURATION_MS) {
+      return Math.floor(parsed);
+    }
+  }
+  return DEFAULT_GAME_DURATION_MS;
+}
+
+export const GAME_DURATION_MS = resolveGameDurationMs();
 
 export type GamePhase =
   | "ready"

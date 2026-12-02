@@ -1,15 +1,20 @@
-# Schulweite Highscore-API
+# Schulweite Highscore-API (Option B – geplant fuer das naechste Schuljahr)
 
-`worker.ts` stellt den `/scores`-Endpunkt bereit.
+> **Aktueller Status:** Im laufenden Schuljahr nutzt die App **Option A (Firebase / Firestore)** mit gehaerteten Sicherheitsregeln (`firestore.rules`). Dieser Ordner (`worker.ts`, `schema.sql`, `wrangler.toml.example`) bleibt bewusst als vorbereitete Grundlage fuer den Umstieg auf **Option B (Cloudflare Worker + D1)** im kommenden Schuljahr im Repository.
 
-POST `/scores` nimmt `studentId`, `name`, `className`, `score` und `achievedAt` an. Pro `studentId` bleibt immer der hoechste Score erhalten. Gleiche oder niedrigere Wiederholungen aendern den besseren Eintrag nicht.
+## Geplante Anpassungen vor Inbetriebnahme von Option B
 
-GET `/scores?limit=10` liefert die besten Ergebnisse absteigend nach Score. Bei Gleichstand wird nach Zeitpunkt und danach nach Schueler-ID stabil sortiert.
+Vor dem Produktivgang muessen folgende Punkte aus dem Sicherheits-Audit umgesetzt werden:
 
-OPTIONS `/scores` erlaubt die Cross-Origin-Kommunikation der GitHub-Pages-App.
-
-Die API ist getrennt vom GitHub-Pages-Frontend. `wrangler.toml.example` zeigt die benoetigte Worker-/D1-Konfiguration. `schema.sql` wird einmal auf der D1-Datenbank ausgefuehrt.
-
-Danach wird die API-URL als `VITE_LEADERBOARD_URL` fuer das Frontend konfiguriert.
-
-Bis ein externer Endpunkt eingerichtet und getestet wurde, bleibt die App auch ohne ihn nutzbar; die persoenliche Highscore-Speicherung funktioniert lokal.
+1. **Authentifizierung & Missbrauchsschutz:**
+   - Schreibendpunkt `POST /scores` mit signiertem Schul-Token / HMAC oder Session-Token absichern und Rate-Limiting aktivieren.
+   - Separater geschuetzter Lehrer-Endpunkt (z. B. `GET /scores?includePrivate=1` mit `Authorization: Bearer <TEACHER_SECRET>`).
+   - `ALLOWED_ORIGIN` verpflichtend setzen (keinen `"*"`-Fallback in Produktion).
+2. **Schema-Erweiterung (`schema.sql`):**
+   - Spalten fuer `is_public`, `completed_games`, `stern1`, `stern2`, `stern3`, `rahmen_b`, `rahmen_s`, `rahmen_g` ergaenzen.
+   - Serverseitige Obergrenzen (`score <= 65000`, Feldlaengen, gueltiger ISO-8601-Timestamp) erzwingen und Sterne/Rahmen/Spiele monoton per SQL mergen.
+3. **Datenschutz (DSGVO) & Frontend-Kompatibilitaet:**
+   - Oeffentlicher Endpunkt `GET /scores` liefert nur Vorname, Klasse, Score, Sterne, Rahmen und Hintergrund (keine Nachnamen).
+   - `studentId` (bzw. ein eigenes `isMe`-Kennzeichen) im Response-Format an `src/game/leaderboard.ts` angleichen.
+4. **Umgebungen:**
+   - Getrennte D1-Datenbanken fuer Produktion (`main`) und Test (`/Einmaleins/test/`) ueber `VITE_LEADERBOARD_URL` in `.github/workflows/deploy.yml`.

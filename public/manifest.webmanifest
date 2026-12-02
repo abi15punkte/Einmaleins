@@ -1,16 +1,16 @@
 {
-  "id": "/Einmaleins/",
+  "id": "__DEPLOY_BASE__",
   "name": "Einmaleins",
   "short_name": "Einmaleins",
   "lang": "de",
-  "start_url": "/Einmaleins/",
-  "scope": "/Einmaleins/",
+  "start_url": "__DEPLOY_BASE__",
+  "scope": "__DEPLOY_BASE__",
   "display": "standalone",
   "background_color": "#e9f7ff",
   "theme_color": "#e9f7ff",
   "icons": [
     {
-      "src": "/Einmaleins/einmaleins-icon.svg",
+      "src": "./einmaleins-icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
       "purpose": "any maskable"

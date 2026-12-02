@@ -9,6 +9,7 @@ type HighscoreRecordWithStars = HighscoreRecord & {
 
 type FirestoreSdk = typeof import("firebase/firestore") & {
   db: typeof import("../firebase").db;
+  ensureFirebaseAuth: typeof import("../firebase").ensureFirebaseAuth;
 };
 
 let firestoreSdkPromise: Promise<FirestoreSdk> | null = null;
@@ -27,7 +28,8 @@ async function loadFirestoreSdk(): Promise<FirestoreSdk> {
       import("../firebase")
     ]).then(([firestore, firebase]) => ({
       ...firestore,
-      db: firebase.db
+      db: firebase.db,
+      ensureFirebaseAuth: firebase.ensureFirebaseAuth
     }));
   }
   return firestoreSdkPromise;
@@ -62,9 +64,30 @@ export interface LeaderboardConfig {
   endpoint: string | null;
 }
 
-const HIGHSCORE_COLLECTION = "highscores";
+const ALLOWED_HIGHSCORE_COLLECTIONS = new Set(["highscores", "highscores_dev"]);
+
+function resolveHighscoreCollection(): string {
+  const configured =
+    typeof import.meta !== "undefined" && typeof import.meta.env?.VITE_HIGHSCORE_COLLECTION === "string"
+      ? import.meta.env.VITE_HIGHSCORE_COLLECTION.trim()
+      : "";
+  return ALLOWED_HIGHSCORE_COLLECTIONS.has(configured) ? configured : "highscores";
+}
+
+const HIGHSCORE_COLLECTION = resolveHighscoreCollection();
 const PRIVATE_DOCUMENT_SUFFIX = "__private";
 const PUBLIC_DOCUMENT_SUFFIX = "__public";
+const PUBLIC_LEADERBOARD_LIMIT = 100;
+const TEACHER_LEADERBOARD_LIMIT = 500;
+const MAX_STUDENT_ID_LENGTH = 128;
+const MAX_NAME_LENGTH = 80;
+const MAX_CLASS_LENGTH = 20;
+const MAX_SCORE = 65_000;
+const MAX_COMPLETED_GAMES = 100_000;
+
+function firstNameOnly(value: string): string {
+  return value.trim().split(/\s+/)[0] || "Schüler";
+}
 
 function leaderboardDocumentId(studentId: string, publicly: boolean): string {
   return `${studentId}${publicly ? PUBLIC_DOCUMENT_SUFFIX : PRIVATE_DOCUMENT_SUFFIX}`;
@@ -123,7 +146,8 @@ function deduplicateLeaderboardEntries(entries: InternalLeaderboardEntry[]): Int
     // same student (for example in the public/private pair). Do not let the
     // latest score record hide that information when the selected record has
     // no class yet. Never overwrite an already populated class.
-    if (!latest.className?.trim()) {
+    let resolved = latest;
+    if (!resolved.className?.trim()) {
       const classCandidates = group
         .filter((entry) => Boolean(entry.className?.trim()))
         .sort((a, b) => {
@@ -132,14 +156,33 @@ function deduplicateLeaderboardEntries(entries: InternalLeaderboardEntry[]): Int
         });
 
       if (classCandidates[0]) {
-        return {
-          ...latest,
+        resolved = {
+          ...resolved,
           className: classCandidates[0].className
         };
       }
     }
 
-    return latest;
+    // In teacher view both __public (first name only) and __private (full name)
+    // documents may exist for the same student. Preserve the private full name
+    // when the newest document happens to be the public one.
+    if (resolved.öffentlich) {
+      const privateFullName = group
+        .filter((entry) => !entry.öffentlich && entry.name.trim().length > resolved.name.trim().length)
+        .sort((a, b) => {
+          if (b.timestampMs !== a.timestampMs) return b.timestampMs - a.timestampMs;
+          return b.score - a.score;
+        })[0];
+
+      if (privateFullName) {
+        resolved = {
+          ...resolved,
+          name: privateFullName.name
+        };
+      }
+    }
+
+    return resolved;
   });
 }
 
@@ -152,7 +195,7 @@ function stripLeaderboardMetadata(entry: InternalLeaderboardEntry): LeaderboardE
 function portraitForClassName(className: string | null): string {
   const normalized = String(className ?? "").trim().toUpperCase();
   const match = normalized.match(/^M([1-9]|1[0-6])$/);
-  return match ? `P${match[1]}.png` : "P1.png";
+  return match ? `P${match[1]}.webp` : "P1.webp";
 }
 
 function backgroundForCompletedGames(completedGames: number): string | null {
@@ -166,9 +209,9 @@ function frameForEntry(entry: Pick<LeaderboardEntry, "rahmenB" | "rahmenS" | "ra
     rahmenS: entry.rahmenS,
     rahmenG: entry.rahmenG
   });
-  if (frame === "G") return `url("${import.meta.env.BASE_URL}RahmenG.png")`;
-  if (frame === "S") return `url("${import.meta.env.BASE_URL}RahmenS.png")`;
-  if (frame === "B") return `url("${import.meta.env.BASE_URL}RahmenB.png")`;
+  if (frame === "G") return `url("${import.meta.env.BASE_URL}RahmenG.webp")`;
+  if (frame === "S") return `url("${import.meta.env.BASE_URL}RahmenS.webp")`;
+  if (frame === "B") return `url("${import.meta.env.BASE_URL}RahmenB.webp")`;
   return null;
 }
 
@@ -181,7 +224,7 @@ function leaderboardSubmitKey(
   const recordWithStars = record as HighscoreRecordWithStars;
   return JSON.stringify([
     record.studentId.trim(),
-    record.name.trim(),
+    publicly ? firstNameOnly(record.name) : record.name.trim(),
     record.className?.trim() || null,
     record.score,
     completedGames,
@@ -216,6 +259,10 @@ function markLeaderboardSubmitted(
 function invalidateLeaderboardCaches(): void {
   latestLeaderboardEntries = null;
   latestAllLeaderboardEntries = null;
+}
+
+export function getCachedLeaderboardEntries(): LeaderboardEntry[] | null {
+  return latestLeaderboardEntries;
 }
 
 function applyLeaderboardPortraits(): void {
@@ -351,60 +398,76 @@ function createFirestoreClient(): LeaderboardClient {
       }
 
       const studentId = record.studentId.trim();
-      if (!studentId) throw new Error("Leaderboard student id is required.");
+      if (!studentId || studentId.length > MAX_STUDENT_ID_LENGTH) {
+        throw new Error("Leaderboard student id is invalid.");
+      }
 
-      const name = record.name.trim();
-      if (!name) throw new Error("Leaderboard name is required.");
+      const fullName = record.name.trim();
+      if (!fullName) throw new Error("Leaderboard name is required.");
+
+      // DSGVO: Oeffentliche Eintraege speichern ausschliesslich den Vornamen.
+      const storedName = (publicly ? firstNameOnly(fullName) : fullName).slice(0, MAX_NAME_LENGTH);
+      const normalizedClass = record.className?.trim().slice(0, MAX_CLASS_LENGTH) || null;
 
       const recordWithStars = record as HighscoreRecordWithStars;
       const achievedTimestamp = new Date(record.achievedAt);
       if (Number.isNaN(achievedTimestamp.getTime())) throw new Error("Leaderboard timestamp is invalid.");
 
       const timestamp = publicly ? new Date() : achievedTimestamp;
-      const completedGames = loadCompletedGames(studentId);
+      const completedGames = Math.min(MAX_COMPLETED_GAMES, Math.max(0, Math.floor(loadCompletedGames(studentId))));
       const localFrameUnlocks = loadFrameUnlocks(studentId);
       if (!publicly && hasAlreadySubmitted(record, completedGames, publicly, localFrameUnlocks)) return;
 
-      const { doc, getDoc, setDoc, Timestamp, db } = await loadFirestoreSdk();
+      const { doc, getDoc, setDoc, Timestamp, db, ensureFirebaseAuth } = await loadFirestoreSdk();
+      const user = await ensureFirebaseAuth();
       const studentDoc = doc(db, HIGHSCORE_COLLECTION, leaderboardDocumentId(studentId, publicly));
 
-      try {
-        const existingSnapshot = await getDoc(studentDoc);
-        const existingData = existingSnapshot.exists()
-          ? existingSnapshot.data() as Record<string, unknown>
-          : null;
+      const existingSnapshot = await getDoc(studentDoc);
+      const existingData = existingSnapshot.exists()
+        ? existingSnapshot.data() as Record<string, unknown>
+        : null;
 
-        const mergedFrameUnlocks = mergeFrameUnlocks(studentId, {
-          rahmenB: existingData?.RahmenB === true || localFrameUnlocks.rahmenB,
-          rahmenS: existingData?.RahmenS === true || localFrameUnlocks.rahmenS,
-          rahmenG: existingData?.RahmenG === true || localFrameUnlocks.rahmenG
-        });
+      const remoteScore = typeof existingData?.punkte === "number" && Number.isInteger(existingData.punkte) && existingData.punkte >= 0
+        ? existingData.punkte
+        : 0;
+      const remoteCompletedGames =
+        typeof existingData?.completedGames === "number"
+        && Number.isInteger(existingData.completedGames)
+        && existingData.completedGames >= 0
+          ? existingData.completedGames
+          : 0;
 
-        await setDoc(studentDoc, {
-          studentId,
-          name,
-          klasse: record.className?.trim() || null,
-          punkte: record.score,
-          completedGames,
-          stern1: recordWithStars.stern1 === true,
-          stern2: recordWithStars.stern2 === true,
-          stern3: recordWithStars.stern3 === true,
-          RahmenB: mergedFrameUnlocks.rahmenB,
-          RahmenS: mergedFrameUnlocks.rahmenS,
-          RahmenG: mergedFrameUnlocks.rahmenG,
-          öffentlich: publicly,
-          timestamp: Timestamp.fromDate(timestamp)
-        });
+      const mergedFrameUnlocks = mergeFrameUnlocks(studentId, {
+        rahmenB: existingData?.RahmenB === true || localFrameUnlocks.rahmenB,
+        rahmenS: existingData?.RahmenS === true || localFrameUnlocks.rahmenS,
+        rahmenG: existingData?.RahmenG === true || localFrameUnlocks.rahmenG
+      });
 
-        markLeaderboardSubmitted(record, completedGames, publicly, mergedFrameUnlocks);
-        invalidateLeaderboardCaches();
-      } catch (error) {
-        const code = error && typeof error === "object" && "code" in error
-          ? String((error as { code?: unknown }).code)
-          : "";
-        if (code === "permission-denied") return;
-        throw error;
-      }
+      const mergedScore = Math.min(MAX_SCORE, Math.max(remoteScore, record.score));
+      const mergedCompletedGames = Math.min(MAX_COMPLETED_GAMES, Math.max(remoteCompletedGames, completedGames));
+      const mergedStern1 = existingData?.stern1 === true || recordWithStars.stern1 === true;
+      const mergedStern2 = existingData?.stern2 === true || recordWithStars.stern2 === true;
+      const mergedStern3 = existingData?.stern3 === true || recordWithStars.stern3 === true;
+
+      await setDoc(studentDoc, {
+        ownerUid: user.uid,
+        studentId,
+        name: storedName,
+        klasse: normalizedClass,
+        punkte: mergedScore,
+        completedGames: mergedCompletedGames,
+        stern1: mergedStern1,
+        stern2: mergedStern2,
+        stern3: mergedStern3,
+        RahmenB: mergedFrameUnlocks.rahmenB,
+        RahmenS: mergedFrameUnlocks.rahmenS,
+        RahmenG: mergedFrameUnlocks.rahmenG,
+        öffentlich: publicly,
+        timestamp: Timestamp.fromDate(timestamp)
+      });
+
+      markLeaderboardSubmitted(record, completedGames, publicly, mergedFrameUnlocks);
+      invalidateLeaderboardCaches();
     },
 
     async top(useCache = true, publishedOnly = true) {
@@ -413,8 +476,23 @@ function createFirestoreClient(): LeaderboardClient {
         return cachedEntries;
       }
 
-      const { getDocs, collection, orderBy, query, db } = await loadFirestoreSdk();
-      const snapshot = await getDocs(query(collection(db, HIGHSCORE_COLLECTION), orderBy("punkte", "desc")));
+      const { getDocs, collection, orderBy, query, where, limit, db, ensureFirebaseAuth } = await loadFirestoreSdk();
+      await ensureFirebaseAuth();
+
+      const leaderboardQuery = publishedOnly
+        ? query(
+            collection(db, HIGHSCORE_COLLECTION),
+            where("öffentlich", "==", true),
+            orderBy("punkte", "desc"),
+            limit(PUBLIC_LEADERBOARD_LIMIT)
+          )
+        : query(
+            collection(db, HIGHSCORE_COLLECTION),
+            orderBy("punkte", "desc"),
+            limit(TEACHER_LEADERBOARD_LIMIT)
+          );
+
+      const snapshot = await getDocs(leaderboardQuery);
 
       const studentId = loadStudentIdentity().studentId;
       const allEntries = snapshot.docs
@@ -468,6 +546,7 @@ function createLegacyHttpClient(endpoint: string, fetcher: typeof fetch): Leader
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
           ...record,
+          name: (publicly ? firstNameOnly(record.name) : record.name.trim()).slice(0, MAX_NAME_LENGTH),
           completedGames,
           RahmenB: frameUnlocks.rahmenB,
           RahmenS: frameUnlocks.rahmenS,

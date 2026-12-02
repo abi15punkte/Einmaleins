@@ -23,7 +23,11 @@ function createTestClock(initial = 0): {
 }
 
 describe("Timer", () => {
-  it("beendet eine normale Runde erst nach zehn Minuten", () => {
+  it("verwendet standardmaessig zehn Minuten Spielzeit", () => {
+    expect(GAME_DURATION_MS).toBe(10 * 60 * 1000);
+  });
+
+  it("beendet eine normale Runde erst nach Ablauf der vollen Spielzeit", () => {
     const testClock = createTestClock();
     const game = new GameEngine(() => 0.5, testClock.clock);
 
@@ -34,7 +38,7 @@ describe("Timer", () => {
     expect(game.tick().elapsedMs).toBe(1);
   });
 
-  it("beendet das Spiel während einer Eingabe und nimmt die Antwort nicht mehr an", () => {
+  it("beendet das Spiel waehrend einer Eingabe und nimmt die Antwort nicht mehr an", () => {
     const testClock = createTestClock();
     const game = new GameEngine(() => 0.5, testClock.clock);
 
@@ -54,7 +58,7 @@ describe("Timer", () => {
     expect(state.score).toBe(0);
   });
 
-  it("beendet das Spiel direkt am Zeitlimit auch vor dem nächsten Aufgabenwechsel", () => {
+  it("beendet das Spiel direkt am Zeitlimit auch vor dem naechsten Aufgabenwechsel", () => {
     const testClock = createTestClock();
     const game = new GameEngine(() => 0.5, testClock.clock);
 

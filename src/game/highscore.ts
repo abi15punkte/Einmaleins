@@ -50,11 +50,11 @@ const SYNC_QUEUE_KEY = "einmaleins.highscore.sync-queue.v1";
 const STAR_UNLOCKS_KEY = "einmaleins.student.star-unlocks.v1";
 
 const PERSONAL_BACKGROUND_THRESHOLDS = [
-  { games: 10000, asset: "10000.png" },
-  { games: 200, asset: "200.png" },
-  { games: 100, asset: "100.png" },
-  { games: 50, asset: "50.png" },
-  { games: 10, asset: "10.png" }
+  { games: 10000, asset: "10000.webp" },
+  { games: 200, asset: "200.webp" },
+  { games: 100, asset: "100.webp" },
+  { games: 50, asset: "50.webp" },
+  { games: 10, asset: "10.webp" }
 ] as const;
 
 const memoryStorage = new Map<string, string>();
