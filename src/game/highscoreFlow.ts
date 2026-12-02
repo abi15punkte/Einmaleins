@@ -4,10 +4,15 @@ import { createLeaderboardClient } from "./leaderboard";
 
 const CLASS_MASCOT = (className: string | null): string =>
   /^(M(?:[1-9]|1[0-6]))$/i.test(className ?? "")
-    ? `./${String(className).toUpperCase()}.png`
-    : "./M1.png";
+    ? `./${String(className).toUpperCase()}.webp`
+    : "./M1.webp";
 
-const STAR_ASSETS = ["./Stern1.png", "./Stern2.png", "./Stern3.png"];
+const CLASS_PORTRAIT = (className: string | null): string =>
+  /^(M(?:[1-9]|1[0-6]))$/i.test(className ?? "")
+    ? `./P${String(className).toUpperCase().slice(1)}.webp`
+    : "./P1.webp";
+
+const STAR_ASSETS = ["./Stern1.webp", "./Stern2.webp", "./Stern3.webp"];
 
 function escapeHtml(value: unknown): string {
   return String(value)
@@ -35,9 +40,9 @@ function frameAssetForEntry(entry: LeaderboardEntry): string | null {
     rahmenS: entry.rahmenS,
     rahmenG: entry.rahmenG
   });
-  if (frame === "G") return `${import.meta.env.BASE_URL}RahmenG.png`;
-  if (frame === "S") return `${import.meta.env.BASE_URL}RahmenS.png`;
-  if (frame === "B") return `${import.meta.env.BASE_URL}RahmenB.png`;
+  if (frame === "G") return `${import.meta.env.BASE_URL}RahmenG.webp`;
+  if (frame === "S") return `${import.meta.env.BASE_URL}RahmenS.webp`;
+  if (frame === "B") return `${import.meta.env.BASE_URL}RahmenB.webp`;
   return null;
 }
 
@@ -67,7 +72,7 @@ function setHighscoreMascotLayer(active: boolean): void {
   }
 }
 
-function renderOverlay(entries: LeaderboardEntry[], studentName: string): void {
+function renderOverlay(entries: LeaderboardEntry[], currentStudentId: string): void {
   document.querySelector<HTMLElement>(".school-highscore-overlay")?.remove();
 
   const overlay = document.createElement("section");
@@ -75,7 +80,8 @@ function renderOverlay(entries: LeaderboardEntry[], studentName: string): void {
   overlay.setAttribute("aria-label", "Schulweite Highscoreliste");
 
   const rows = entries.map((entry) => {
-    const isMe = entry.name === studentName || firstNameOnly(entry.name) === firstNameOnly(studentName);
+    // Exakte Identifikation ueber studentId statt Vorname (verhindert falsche "Du"-Markierung bei Namensgleichheit).
+    const isMe = entry.studentId === currentStudentId;
     const firstName = firstNameOnly(entry.name);
     const className = entry.className ?? "–";
     const frameAsset = frameAssetForEntry(entry);
@@ -87,14 +93,19 @@ function renderOverlay(entries: LeaderboardEntry[], studentName: string): void {
           ? "rank-bronze"
           : "";
 
-    return `<div class="school-highscore-row ${isMe ? "school-highscore-me" : ""} ${rankClass}"><div class="school-highscore-rank">${entry.rank}</div><div class="school-highscore-entry-meta"><span class="school-highscore-mascot"><img src="${CLASS_MASCOT(entry.className)}" class="school-highscore-portrait" alt="Klasse ${escapeHtml(className)}">${frameAsset ? `<img src="${frameAsset}" class="school-highscore-frame" aria-hidden="true" alt="">` : ""}</span><div class="school-highscore-name-wrap"><div class="school-highscore-name">${escapeHtml(firstName)}${isMe ? " · Du" : ""}</div><div class="school-highscore-class">Klasse ${escapeHtml(className)}</div></div></div>${starHtml(entry)}<div class="school-highscore-score">${entry.score}</div></div>`;
+    return `<div class="school-highscore-row ${isMe ? "school-highscore-me" : ""} ${rankClass}"><div class="school-highscore-rank">${entry.rank}</div><div class="school-highscore-entry-meta"><span class="school-highscore-mascot"><img src="${CLASS_PORTRAIT(entry.className)}" class="school-highscore-portrait" alt="Klasse ${escapeHtml(className)}">${frameAsset ? `<img src="${frameAsset}" class="school-highscore-frame" aria-hidden="true" alt="">` : ""}</span><div class="school-highscore-name-wrap"><div class="school-highscore-name">${escapeHtml(firstName)}${isMe ? " · Du" : ""}</div><div class="school-highscore-class">Klasse ${escapeHtml(className)}</div></div></div>${starHtml(entry)}<div class="school-highscore-score">${entry.score}</div></div>`;
   }).join("");
 
   overlay.innerHTML = `
     <style>
       .school-highscore-top { display: none !important; }
       .school-highscore-overlay {
-        background: #e9f7ff url("./Background.png") center/cover no-repeat !important;
+        position: fixed !important;
+        inset: 0 !important;
+        display: flex !important;
+        flex-direction: column !important;
+        overscroll-behavior: none !important;
+        background: #e9f7ff url("./Background.webp") center/cover no-repeat !important;
         color: #172033 !important;
         padding: 20px 24px 30px !important;
       }
@@ -275,11 +286,24 @@ function renderOverlay(entries: LeaderboardEntry[], studentName: string): void {
   document.body.appendChild(overlay);
   setHighscoreMascotLayer(true);
 
-  overlay.querySelector<HTMLButtonElement>(".school-highscore-close")?.addEventListener("click", () => {
+  const closeOverlay = (): void => {
+    window.removeEventListener("keydown", onKeyDown);
     setHighscoreMascotLayer(false);
     overlay.remove();
-    document.querySelector<HTMLButtonElement>(".result-highscore-action button")?.removeAttribute("disabled");
-  });
+    const triggerButton = document.querySelector<HTMLButtonElement>(".result-highscore-action button");
+    triggerButton?.removeAttribute("disabled");
+    triggerButton?.focus();
+  };
+
+  const onKeyDown = (event: KeyboardEvent): void => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeOverlay();
+    }
+  };
+
+  overlay.querySelector<HTMLButtonElement>(".school-highscore-close")?.addEventListener("click", closeOverlay);
+  window.addEventListener("keydown", onKeyDown);
   overlay.querySelector<HTMLElement>(".school-highscore-me")?.scrollIntoView({ block: "nearest" });
   ensurePermanentClassMascot();
   setHighscoreMascotLayer(true);
@@ -315,7 +339,7 @@ function triggerHighscoreSubmitErrorShake(action: HTMLDivElement): void {
 
 async function submitPersonalHighscore(button: HTMLButtonElement, status: HTMLElement, action: HTMLDivElement): Promise<void> {
   button.disabled = true;
-  status.textContent = "Highscoreliste wird geladen …";
+  status.textContent = "Dein persönlicher Rekord wird eingetragen …";
 
   const student = loadStudentIdentity();
   const personalBest = loadPersonalHighscore(student.studentId);
@@ -327,39 +351,19 @@ async function submitPersonalHighscore(button: HTMLButtonElement, status: HTMLEl
     return;
   }
 
-  let entries: LeaderboardEntry[];
   try {
-    entries = await client.top(false);
-    renderOverlay(entries, student.name);
-    status.textContent = personalBest
-      ? "Highscoreliste geladen. Dein persönlicher Rekord wird synchronisiert …"
-      : "Highscoreliste geladen.";
+    if (personalBest) {
+      await client.submit(personalBest, true);
+    }
+    const entries = await client.top(false);
+    renderOverlay(entries, student.studentId);
+    status.textContent = "Highscoreliste geladen. Zum Ergebnis zurück mit „×“.";
   } catch (error) {
     status.textContent = error instanceof Error
       ? error.message
-      : "Die schulweite Highscoreliste konnte nicht geladen werden.";
+      : "Der Highscore konnte nicht übertragen werden.";
     triggerHighscoreSubmitErrorShake(action);
-    button.disabled = false;
-    return;
-  }
-
-  if (!personalBest) {
-    button.disabled = false;
-    return;
-  }
-
-  try {
-    await client.submit(personalBest, true);
-    const refreshedEntries = await client.top(false);
-    if (document.querySelector<HTMLElement>(".school-highscore-overlay")) {
-      renderOverlay(refreshedEntries, student.name);
-    }
-  } catch (error) {
-    console.warn("Persönlicher Highscore konnte nicht synchronisiert werden.", error);
   } finally {
-    if (document.querySelector<HTMLElement>(".school-highscore-overlay")) {
-      status.textContent = "Highscoreliste geladen. Zum Ergebnis zurück mit „×“.";
-    }
     button.disabled = false;
   }
 }

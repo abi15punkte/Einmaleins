@@ -1,10 +1,3 @@
-:root {
-  --highscore-alien-left: -4vw;
-  --highscore-alien-bottom: 0vh;
-  --highscore-alien-size: 24vw;
-  --highscore-alien-max-size: 360px;
-}
-
 .start-class-overlay {
   position: fixed;
   left: -4vw;
@@ -22,9 +15,13 @@
   will-change: transform;
 }
 
-/* Referenz auf den nachweislich verwendeten Deploy-787-Stand:
-   Das Klassentier fährt in derselben vertikalen Position ein/aus und bleibt
-   dabei horizontal nahezu außerhalb des Bildschirms. */
+:root {
+  --highscore-alien-left: -4vw;
+  --highscore-alien-bottom: 0vh;
+  --highscore-alien-size: 24vw;
+  --highscore-alien-max-size: 360px;
+}
+
 @keyframes class-mascot-peek {
   0%, 25% {
     transform: translateY(-50%) translateX(-1vw);
@@ -39,7 +36,6 @@
 
 .start-class-overlay.highscore-visible,
 body:has(.school-highscore-overlay) .start-class-overlay {
-  /* Das Highscore-Tier bleibt weiterhin über dem Overlay sichtbar. */
   z-index: 30001 !important;
 }
 
@@ -52,7 +48,7 @@ body:has(.school-highscore-overlay) .start-class-overlay {
   height: var(--highscore-alien-size);
   max-width: var(--highscore-alien-max-size);
   max-height: var(--highscore-alien-max-size);
-  background: url("/Alien.png") center/contain no-repeat;
+  background: var(--alien-image-url, none) center/contain no-repeat;
   pointer-events: none;
   z-index: 20003 !important;
   transform-origin: 50% 100%;
@@ -68,12 +64,6 @@ body:has(.school-highscore-overlay) .start-class-overlay {
   z-index: 30000 !important;
 }
 
-/* Für jedes Highscore-Portrait exakt dieselbe Darstellung wie im getesteten Rahmen-Stand:
-   1. transparenter Außenbereich
-   2. abgerundeter Kachel-Hintergrund
-   3. Portrait P1–P16 mit 80 % Kachelgröße, mittig und unten fixiert
-   4. transparenter Rahmen als eigene oberste Ebene
-*/
 .school-highscore-overlay .school-highscore-mascot {
   position: relative !important;
   z-index: 1 !important;
@@ -94,8 +84,6 @@ body:has(.school-highscore-overlay) .start-class-overlay {
   z-index: 0 !important;
 }
 
-/* Die bisher zusätzlich eingefügte Rahmen-<img>-Ebene wird bewusst ausgeblendet.
-   Der Rahmen kommt wieder ausschließlich aus ::after, wie im getesteten Stand. */
 .school-highscore-overlay .school-highscore-mascot > img.school-highscore-frame {
   display: none !important;
 }
@@ -130,8 +118,6 @@ body:has(.school-highscore-overlay) .start-class-overlay {
   animation: none !important;
 }
 
-/* Der eigene Datensatz wird noch einmal ausdrücklich in die Portrait-Stacking-Reihenfolge
-   eingeordnet, damit P1–P16 nicht durch die aktive Rahmenebene verdrängt werden. */
 .school-highscore-overlay .school-highscore-me .school-highscore-mascot > img.school-highscore-portrait {
   z-index: 2 !important;
   visibility: visible !important;
@@ -209,4 +195,12 @@ body:has(.school-highscore-overlay) .start-class-overlay {
   25% { transform: translate3d(0.35vw, -0.7vh, 0) rotate(0.5deg) scale(1.012); }
   50% { transform: translate3d(0, -1.1vh, 0) rotate(1deg) scale(1.02); }
   75% { transform: translate3d(-0.35vw, -0.55vh, 0) rotate(0.25deg) scale(1.01); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .start-class-overlay,
+  .mode-card,
+  .school-highscore-overlay::before {
+    animation: none !important;
+  }
 }

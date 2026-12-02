@@ -1,6 +1,12 @@
 import { getApps, initializeApp } from "firebase/app";
 import { getFirestore } from "firebase/firestore";
-import { getAuth, signInAnonymously, type User } from "firebase/auth";
+import {
+  getAuth,
+  signInAnonymously,
+  signInWithEmailAndPassword,
+  signOut,
+  type User
+} from "firebase/auth";
 
 const firebaseConfig = {
   apiKey: "AIzaSyD_XSqPcXXNNFnv06_07NVCP532seo8DI",
@@ -16,23 +22,38 @@ const firebaseApp = getApps().length > 0 ? getApps()[0] : initializeApp(firebase
 export const db = getFirestore(firebaseApp);
 export const auth = getAuth(firebaseApp);
 
-let authReadyPromise: Promise<User> | null = null;
+let signInPromise: Promise<User> | null = null;
 
-export function ensureFirebaseAuth(): Promise<User> {
+export async function ensureFirebaseAuth(): Promise<User> {
+  await auth.authStateReady();
+
   if (auth.currentUser) {
-    return Promise.resolve(auth.currentUser);
+    return auth.currentUser;
   }
 
-  if (!authReadyPromise) {
-    authReadyPromise = signInAnonymously(auth)
+  if (!signInPromise) {
+    signInPromise = signInAnonymously(auth)
       .then((credential) => credential.user)
-      .catch((error) => {
-        authReadyPromise = null;
-        throw error;
+      .finally(() => {
+        signInPromise = null;
       });
   }
 
-  return authReadyPromise;
+  return signInPromise;
+}
+
+export async function signInTeacher(email: string, password: string): Promise<User> {
+  const normalizedEmail = email.trim();
+  if (!normalizedEmail || !password) {
+    throw new Error("Bitte E-Mail-Adresse und Passwort eingeben.");
+  }
+
+  const credential = await signInWithEmailAndPassword(auth, normalizedEmail, password);
+  return credential.user;
+}
+
+export async function signOutTeacher(): Promise<void> {
+  await signOut(auth);
 }
 
 export { firebaseApp };

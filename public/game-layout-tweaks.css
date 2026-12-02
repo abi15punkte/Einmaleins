@@ -106,7 +106,7 @@
     height: 52vh !important;
     inset-inline: 0 !important;
     transform: translateY(-50%) !important;
-    background: url("./Tablet3.png") center / contain no-repeat !important;
+    background: url("./Tablet3.webp") center / contain no-repeat !important;
     pointer-events: none !important;
     z-index: 0 !important;
   }

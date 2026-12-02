@@ -1,1 +1,0 @@
-Placeholder: exact uploaded PNG will be added through blob upload.

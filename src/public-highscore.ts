@@ -1,12 +1,13 @@
 import { createLeaderboardClient, type LeaderboardEntry } from "./game/leaderboard";
 import { highestUnlockedFrame } from "./game/frameUnlocks";
 import { getPersonalBackgroundAsset } from "./game/highscore";
+import { auth, signInTeacher, signOutTeacher } from "./firebase";
 import "./style.css";
 import "./responsive.css";
 import "./laptop.css";
 
-const STAR_ASSETS = ["./Stern1.png", "./Stern2.png", "./Stern3.png"];
-const REFRESH_INTERVAL_MS = 15_000;
+const STAR_ASSETS = ["./Stern1.webp", "./Stern2.webp", "./Stern3.webp"];
+const REFRESH_INTERVAL_MS = 60_000;
 
 function escapeHtml(value: unknown): string {
   return String(value)
@@ -20,7 +21,7 @@ function escapeHtml(value: unknown): string {
 function classPortrait(className: string | null): string {
   const normalized = String(className ?? "").trim().toUpperCase();
   const match = normalized.match(/^M([1-9]|1[0-6])$/);
-  return match ? `./P${match[1]}.png` : "./P1.png";
+  return match ? `./P${match[1]}.webp` : "./P1.webp";
 }
 
 function portraitBackground(completedGames: number): string | null {
@@ -38,7 +39,7 @@ function frameAsset(entry: LeaderboardEntry): string | null {
     rahmenS: entry.rahmenS,
     rahmenG: entry.rahmenG
   });
-  return frame ? `./Rahmen${frame}.png` : null;
+  return frame ? `./Rahmen${frame}.webp` : null;
 }
 
 function starHtml(entry: LeaderboardEntry): string {
@@ -46,6 +47,11 @@ function starHtml(entry: LeaderboardEntry): string {
   const count = stars.filter(Boolean).length;
 
   return `<span class="achievement-stars" aria-label="${count} von 3 Errungenschaften">${STAR_ASSETS.map((asset, index) => `<img src="${asset}" class="${stars[index] ? "" : "is-muted"}" alt="">`).join("")}</span>`;
+}
+
+function isTeacherSignedIn(): boolean {
+  const user = auth.currentUser;
+  return Boolean(user && !user.isAnonymous);
 }
 
 function installStyles(root: HTMLElement): void {
@@ -60,13 +66,88 @@ function installStyles(root: HTMLElement): void {
       z-index: 20000;
       display: flex;
       flex-direction: column;
+      overflow-y: auto;
       overscroll-behavior: none;
-      background: #e9f7ff url("./Background.png") center/cover no-repeat;
+      background: #e9f7ff url("./Background.webp") center/cover no-repeat;
       color: #172033;
       padding: 20px 24px 30px;
       box-sizing: border-box;
     }
     .public-highscore-overlay::after { display: none; }
+    .teacher-toolbar {
+      width: min(100%, 860px);
+      margin: 0 auto 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      border-radius: 14px;
+      background: rgba(255,255,255,.94);
+      box-shadow: 0 8px 24px rgba(23,32,51,.08);
+      font-weight: 700;
+    }
+    .teacher-toolbar button {
+      border: 1px solid rgba(23,32,51,.14);
+      border-radius: 10px;
+      background: #172033;
+      color: #fff;
+      padding: 8px 14px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .teacher-login-card {
+      width: min(100%, 440px);
+      margin: auto;
+      padding: 28px;
+      border-radius: 22px;
+      background: rgba(255,255,255,.96);
+      box-shadow: 0 18px 50px rgba(23,32,51,.12);
+    }
+    .teacher-login-card h1 {
+      margin: 0 0 8px;
+      font-size: 1.6rem;
+    }
+    .teacher-login-card p {
+      margin: 0 0 18px;
+      color: #5b667a;
+      font-size: .95rem;
+    }
+    .teacher-login-form {
+      display: grid;
+      gap: 12px;
+    }
+    .teacher-login-form label {
+      display: grid;
+      gap: 6px;
+      font-size: .85rem;
+      font-weight: 700;
+      color: #3e485c;
+    }
+    .teacher-login-form input {
+      min-height: 44px;
+      padding: 10px 12px;
+      border: 1px solid rgba(23,32,51,.18);
+      border-radius: 10px;
+      font: inherit;
+    }
+    .teacher-login-form button {
+      min-height: 46px;
+      border: 0;
+      border-radius: 12px;
+      background: #172033;
+      color: #fff;
+      font: inherit;
+      font-weight: 800;
+      cursor: pointer;
+    }
+    .teacher-login-error {
+      min-height: 1.2em;
+      margin: 4px 0 0;
+      color: #b13b3b;
+      font-size: .9rem;
+      font-weight: 700;
+    }
     .highscore-list-scroll {
       width: min(100%, 860px) !important;
       margin: 0 auto !important;
@@ -216,6 +297,65 @@ function installStyles(root: HTMLElement): void {
       .achievement-stars img { width: 30px !important; height: 30px !important; }
       .school-highscore-score { font-size: 1.5rem !important; }
     }
+    @media (orientation: portrait) and (max-width: 900px) {
+      .public-highscore-overlay { padding: 10px !important; }
+      .school-highscore-row {
+        grid-template-columns: 42px minmax(0,1fr) auto !important;
+        grid-template-rows: auto auto !important;
+        column-gap: 8px !important;
+        row-gap: 2px !important;
+        min-height: 102px !important;
+        padding: 12px 10px !important;
+      }
+      .school-highscore-rank {
+        grid-column: 1 !important;
+        grid-row: 1 / span 2 !important;
+        align-self: center !important;
+        font-size: 1.35rem !important;
+      }
+      .school-highscore-entry-meta {
+        grid-column: 2 !important;
+        grid-row: 1 !important;
+        grid-template-columns: 54px minmax(0,1fr) !important;
+        gap: 10px !important;
+        transform: none !important;
+        align-items: start !important;
+        height: 54px !important;
+      }
+      .school-highscore-mascot {
+        width: 54px !important;
+        height: 54px !important;
+        border-radius: 13px !important;
+      }
+      .school-highscore-name-wrap {
+        align-self: start !important;
+        padding-top: 0 !important;
+      }
+      .school-highscore-name { font-size: 1.08rem !important; }
+      .school-highscore-class { display: none !important; }
+      .achievement-stars {
+        grid-column: 2 !important;
+        grid-row: 1 !important;
+        align-self: end !important;
+        display: flex !important;
+        align-items: flex-end !important;
+        gap: 2px !important;
+        width: auto !important;
+        margin-left: 64px !important;
+        margin-bottom: 0 !important;
+        transform: none !important;
+      }
+      .achievement-stars img {
+        width: 28px !important;
+        height: 28px !important;
+      }
+      .school-highscore-score {
+        grid-column: 3 !important;
+        grid-row: 1 / span 2 !important;
+        align-self: center !important;
+        font-size: 1.4rem !important;
+      }
+    }
     @media (prefers-reduced-motion: reduce) {
       .public-highscore-overlay .school-highscore-row:first-child .achievement-stars img:not(.is-muted) { animation: none !important; }
     }
@@ -223,10 +363,11 @@ function installStyles(root: HTMLElement): void {
   root.appendChild(style);
 }
 
-function rowHtml(entry: LeaderboardEntry): string {
+function rowHtml(entry: LeaderboardEntry, teacherMode: boolean): string {
   const className = entry.className ?? "–";
   const rankClass = entry.rank === 1 ? "rank-gold" : entry.rank === 2 ? "rank-silver" : entry.rank === 3 ? "rank-bronze" : "";
-  const firstName = firstNameOnly(entry.name);
+  const displayName = teacherMode ? entry.name : firstNameOnly(entry.name);
+  const visibilityBadge = teacherMode && !entry.öffentlich ? " · privat" : "";
   const backgroundAsset = portraitBackground(entry.completedGames);
   const frameAssetPath = frameAsset(entry);
   const backgroundStyle = backgroundAsset
@@ -238,8 +379,8 @@ function rowHtml(entry: LeaderboardEntry): string {
     <div class="school-highscore-entry-meta">
       <span class="school-highscore-mascot"${backgroundStyle}><img src="${classPortrait(entry.className)}" class="school-highscore-portrait" alt="Klasse ${escapeHtml(className)}">${frameAssetPath ? `<img src="${frameAssetPath}" class="school-highscore-frame" aria-hidden="true" alt="">` : ""}</span>
       <div class="school-highscore-name-wrap">
-        <div class="school-highscore-name">${escapeHtml(firstName)}</div>
-        <div class="school-highscore-class">Klasse ${escapeHtml(className)}</div>
+        <div class="school-highscore-name">${escapeHtml(displayName)}</div>
+        <div class="school-highscore-class">Klasse ${escapeHtml(className)}${visibilityBadge}</div>
       </div>
     </div>
     ${starHtml(entry)}
@@ -247,10 +388,112 @@ function rowHtml(entry: LeaderboardEntry): string {
   </div>`;
 }
 
-function renderList(list: HTMLElement, entries: LeaderboardEntry[]): void {
+function renderList(list: HTMLElement, entries: LeaderboardEntry[], teacherMode: boolean): void {
   list.innerHTML = entries.length
-    ? entries.map(rowHtml).join("")
+    ? entries.map((entry) => rowHtml(entry, teacherMode)).join("")
     : `<p style="padding:24px;text-align:center">Noch keine Einträge vorhanden.</p>`;
+}
+
+function renderTeacherLogin(overlay: HTMLElement, onAuthenticated: () => void): void {
+  overlay.innerHTML = `
+    <section class="teacher-login-card" aria-labelledby="teacher-login-title">
+      <h1 id="teacher-login-title">Lehrer-Ansicht</h1>
+      <p>Bitte mit dem Lehrer-Account anmelden, um alle Einträge (inkl. privater Stände) einzusehen.</p>
+      <form class="teacher-login-form" id="teacher-login-form">
+        <label>
+          <span>E-Mail</span>
+          <input id="teacher-email" type="email" autocomplete="username" required />
+        </label>
+        <label>
+          <span>Passwort</span>
+          <input id="teacher-password" type="password" autocomplete="current-password" required />
+        </label>
+        <button type="submit">Anmelden</button>
+        <p class="teacher-login-error" id="teacher-login-error" aria-live="polite"></p>
+      </form>
+    </section>
+  `;
+
+  const form = overlay.querySelector<HTMLFormElement>("#teacher-login-form");
+  const emailInput = overlay.querySelector<HTMLInputElement>("#teacher-email");
+  const passwordInput = overlay.querySelector<HTMLInputElement>("#teacher-password");
+  const errorBox = overlay.querySelector<HTMLElement>("#teacher-login-error");
+  const submitButton = overlay.querySelector<HTMLButtonElement>("button[type='submit']");
+
+  emailInput?.focus();
+
+  form?.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (!emailInput || !passwordInput || !errorBox || !submitButton) return;
+
+    errorBox.textContent = "";
+    submitButton.disabled = true;
+    try {
+      await signInTeacher(emailInput.value.trim(), passwordInput.value);
+      onAuthenticated();
+    } catch {
+      errorBox.textContent = "Anmeldung fehlgeschlagen. Bitte Zugangsdaten prüfen.";
+      submitButton.disabled = false;
+    }
+  });
+}
+
+async function mountLeaderboard(overlay: HTMLElement, teacherMode: boolean): Promise<void> {
+  const toolbarHtml = teacherMode
+    ? `<div class="teacher-toolbar"><span>Lehrer-Ansicht (alle Einträge inkl. privat)</span><button type="button" id="teacher-logout">Abmelden</button></div>`
+    : "";
+
+  overlay.innerHTML = `
+    ${toolbarHtml}
+    <div class="highscore-list-scroll" role="list" aria-label="Rangliste" aria-busy="true"></div>
+    <p class="school-highscore-status" aria-live="polite">Highscoreliste wird geladen …</p>
+  `;
+
+  const list = overlay.querySelector<HTMLElement>(".highscore-list-scroll");
+  const status = overlay.querySelector<HTMLElement>(".school-highscore-status");
+  if (!list || !status) throw new Error("Public highscore UI could not be initialized.");
+
+  const client = createLeaderboardClient();
+
+  const refresh = async (initial: boolean): Promise<void> => {
+    try {
+      const entries = await client.top(false, !teacherMode);
+      renderList(list, entries, teacherMode);
+      list.setAttribute("aria-busy", "false");
+      status.classList.remove("error");
+      status.textContent = `Automatische Aktualisierung · ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+    } catch (error) {
+      list.setAttribute("aria-busy", "false");
+      status.classList.add("error");
+      const errorCode = error && typeof error === "object" && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : "";
+      if (teacherMode && errorCode === "permission-denied") {
+        status.textContent = "Kein Lehrer-Zugriff: Bitte prüfe, ob die UID dieses Accounts in firestore.rules freigeschaltet ist.";
+      } else {
+        status.textContent = error instanceof Error
+          ? `Highscoreliste nicht erreichbar: ${error.message}`
+          : "Die Highscoreliste ist momentan nicht erreichbar.";
+      }
+      if (initial) renderList(list, [], teacherMode);
+    }
+  };
+
+  await refresh(true);
+
+  const intervalId = window.setInterval(() => {
+    if (document.visibilityState === "visible") {
+      void refresh(false);
+    }
+  }, REFRESH_INTERVAL_MS);
+
+  overlay.querySelector<HTMLButtonElement>("#teacher-logout")?.addEventListener("click", async () => {
+    window.clearInterval(intervalId);
+    await signOutTeacher();
+    renderTeacherLogin(overlay, () => {
+      void mountLeaderboard(overlay, true);
+    });
+  });
 }
 
 async function main(): Promise<void> {
@@ -261,38 +504,21 @@ async function main(): Promise<void> {
   const overlay = document.createElement("section");
   overlay.className = "public-highscore-overlay";
   overlay.setAttribute("aria-label", "Schulweite Highscoreliste");
-  overlay.innerHTML = `
-    <div class="highscore-list-scroll" role="list" aria-label="Rangliste" aria-busy="true"></div>
-    <p class="school-highscore-status" aria-live="polite">Highscoreliste wird geladen …</p>
-  `;
   root.appendChild(overlay);
 
-  const list = overlay.querySelector<HTMLElement>(".highscore-list-scroll");
-  const status = overlay.querySelector<HTMLElement>(".school-highscore-status");
-  if (!list || !status) throw new Error("Public highscore UI could not be initialized.");
+  const teacherModeRequested = new URLSearchParams(window.location.search).get("teacher") === "1";
 
-  const client = createLeaderboardClient();
-  const includePrivateEntries = new URLSearchParams(window.location.search).get("teacher") === "1";
-
-  const refresh = async (initial: boolean): Promise<void> => {
-    try {
-      const entries = await client.top(false, !includePrivateEntries);
-      renderList(list, entries);
-      list.setAttribute("aria-busy", "false");
-      status.classList.remove("error");
-      status.textContent = `Automatische Aktualisierung · ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
-    } catch (error) {
-      list.setAttribute("aria-busy", "false");
-      status.classList.add("error");
-      status.textContent = error instanceof Error
-        ? `Highscoreliste nicht erreichbar: ${error.message}`
-        : "Die Highscoreliste ist momentan nicht erreichbar.";
-      if (initial) renderList(list, []);
+  if (teacherModeRequested) {
+    await auth.authStateReady();
+    if (!isTeacherSignedIn()) {
+      renderTeacherLogin(overlay, () => {
+        void mountLeaderboard(overlay, true);
+      });
+      return;
     }
-  };
+  }
 
-  await refresh(true);
-  window.setInterval(() => { void refresh(false); }, REFRESH_INTERVAL_MS);
+  await mountLeaderboard(overlay, teacherModeRequested);
 }
 
 void main();

@@ -10,29 +10,29 @@ describe("startup image manifest", () => {
     expect(new Set(STARTUP_IMAGE_ASSETS).size).toBe(STARTUP_IMAGE_ASSETS.length);
     expect(STARTUP_IMAGE_ASSETS).toHaveLength(49);
     expect(STARTUP_IMAGE_ASSETS[0]).toBe(STARTUP_LOADING_ASSET);
-    expect(STARTUP_LOADING_ASSET).toBe("Ladebildschirm.png");
+    expect(STARTUP_LOADING_ASSET).toBe("Ladebildschirm.webp");
     expect(STARTUP_IMAGE_ASSETS).toEqual(expect.arrayContaining([
-      "Ladebildschirm.png",
+      "Ladebildschirm.webp",
       "einmaleins-icon.svg",
-      "10.png",
-      "50.png",
-      "100.png",
-      "200.png",
-      "10000.png",
-      "Querformathinweis.png",
-      "Background.png",
-      "Alien.png",
-      "P1.png",
-      "P15.png",
-      "P16.png",
-      "M1.png",
-      "M16.png",
-      "Stern1.png",
-      "Stern3.png",
-      "RahmenB.png",
-      "RahmenS.png",
-      "RahmenG.png",
-      "Tablet3.png"
+      "10.webp",
+      "50.webp",
+      "100.webp",
+      "200.webp",
+      "10000.webp",
+      "Querformathinweis.webp",
+      "Background.webp",
+      "Alien.webp",
+      "P1.webp",
+      "P15.webp",
+      "P16.webp",
+      "M1.webp",
+      "M16.webp",
+      "Stern1.webp",
+      "Stern3.webp",
+      "RahmenB.webp",
+      "RahmenS.webp",
+      "RahmenG.webp",
+      "Tablet3.webp"
     ]));
 
     for (const asset of STARTUP_IMAGE_ASSETS) {

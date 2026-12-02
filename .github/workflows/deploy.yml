@@ -39,28 +39,40 @@ jobs:
           node-version: 22
 
       - name: Install production dependencies
-        run: npm install --prefix production-source
+        run: |
+          if [ -f production-source/package-lock.json ]; then
+            npm ci --prefix production-source
+          else
+            npm install --prefix production-source
+          fi
 
       - name: Install development dependencies
-        run: npm install --prefix development-source
+        run: |
+          if [ -f development-source/package-lock.json ]; then
+            npm ci --prefix development-source
+          else
+            npm install --prefix development-source
+          fi
 
       - name: Build production version
-        env:
-          DEPLOY_BASE: /Einmaleins/
-          BUILD_COMMIT: ${{ github.sha }}
-        run: npm --prefix production-source run build
+        run: |
+          PROD_SHA="$(git -C production-source rev-parse --short=12 HEAD)"
+          DEPLOY_BASE="/Einmaleins/" \
+          BUILD_COMMIT="$PROD_SHA" \
+          VITE_HIGHSCORE_COLLECTION="highscores" \
+          VITE_GAME_DURATION_MS="600000" \
+          STRIP_TEST_PAGES="true" \
+          npm --prefix production-source run build
 
       - name: Build development version
-        env:
-          DEPLOY_BASE: /Einmaleins/test/
-          BUILD_COMMIT: ${{ github.sha }}
-        run: npm --prefix development-source run build
-
-      - name: Stamp development build version
         run: |
-          printf '{"buildId":"%s"}\n' "${{ github.sha }}" > development-source/dist/version.json
-          find development-source/dist -type f \( -name '*.html' -o -name '*.js' -o -name '*.css' -o -name '*.webmanifest' \) -print0 \
-            | xargs -0 sed -i 's/__BUILD_ID__/${{ github.sha }}/g'
+          DEV_SHA="$(git -C development-source rev-parse --short=12 HEAD)"
+          DEPLOY_BASE="/Einmaleins/test/" \
+          BUILD_COMMIT="$DEV_SHA" \
+          VITE_HIGHSCORE_COLLECTION="highscores_dev" \
+          VITE_GAME_DURATION_MS="30000" \
+          STRIP_TEST_PAGES="false" \
+          npm --prefix development-source run build
 
       - name: Assemble Pages site
         run: |

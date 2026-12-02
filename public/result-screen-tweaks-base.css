@@ -27,7 +27,7 @@
   }
   .result-screen .result-action-row .result-highscore-action::after {
     content: ""; position: absolute; top: auto; right: -3.2vh; bottom: -1.35vh; width: 7.2vh; height: 7.2vh;
-    transform: none; background: url("./Stern2.png") center / contain no-repeat; pointer-events: none; z-index: 3;
+    transform: none; background: url("./Stern2.webp") center / contain no-repeat; pointer-events: none; z-index: 3;
   }
   .result-screen .result-action-row .result-highscore-action button {
     width: 100% !important; height: 100% !important; min-height: 9.5vh !important; padding: 0.7vh 0.6vw !important;

@@ -8,6 +8,8 @@ const {
   getDocs,
   orderBy,
   query,
+  where,
+  limit,
   fromDate,
   ensureFirebaseAuth
 } = vi.hoisted(() => ({
@@ -18,6 +20,8 @@ const {
   getDocs: vi.fn(),
   orderBy: vi.fn(),
   query: vi.fn(),
+  where: vi.fn(),
+  limit: vi.fn(),
   fromDate: vi.fn((date: Date) => date),
   ensureFirebaseAuth: vi.fn(async () => ({ uid: "firebase-uid-1" }))
 }));
@@ -30,6 +34,8 @@ vi.mock("firebase/firestore", () => ({
   getDocs,
   orderBy,
   query,
+  where,
+  limit,
   Timestamp: { fromDate }
 }));
 
@@ -39,7 +45,7 @@ import { createLeaderboardClient } from "../src/game/leaderboard";
 
 const record = {
   studentId: "student-1",
-  name: "Max",
+  name: "Max Mustermann",
   className: "M8",
   score: 500,
   achievedAt: "2026-09-10T10:00:00.000Z",
@@ -57,13 +63,15 @@ describe("school leaderboard client", () => {
       data: () => undefined
     });
     collection.mockReturnValue("highscores-ref");
+    where.mockReturnValue("where-public-ref");
     orderBy.mockReturnValue("order-by-ref");
+    limit.mockReturnValue("limit-ref");
     query.mockReturnValue("query-ref");
     setDoc.mockResolvedValue(undefined);
     getDocs.mockReset();
   });
 
-  it("writes a Firestore highscore to the student's document ID without storing a portrait", async () => {
+  it("writes a private Firestore highscore with full name and ownerUid", async () => {
     const client = createLeaderboardClient();
 
     await client.submit(record);
@@ -77,7 +85,7 @@ describe("school leaderboard client", () => {
       {
         ownerUid: "firebase-uid-1",
         studentId: "student-1",
-        name: "Max",
+        name: "Max Mustermann",
         klasse: "M8",
         punkte: 500,
         completedGames: 0,
@@ -93,11 +101,32 @@ describe("school leaderboard client", () => {
     );
   });
 
-  it("preserves remote frame unlocks when synchronizing the highscore", async () => {
+  it("stores only the first name in public Firestore documents for privacy", async () => {
+    const client = createLeaderboardClient();
+
+    await client.submit(record, true);
+
+    expect(doc).toHaveBeenCalledWith({}, "highscores", "student-1__public");
+    expect(setDoc).toHaveBeenCalledWith(
+      "student-doc-ref",
+      expect.objectContaining({
+        name: "Max",
+        öffentlich: true,
+        ownerUid: "firebase-uid-1"
+      })
+    );
+  });
+
+  it("monotonically preserves higher remote score, completedGames, stars, and frames and skips duplicate local resubmits", async () => {
     getDoc.mockResolvedValue({
       exists: () => true,
       data: () => ({
         studentId: "student-1",
+        punkte: 900,
+        completedGames: 42,
+        stern1: false,
+        stern2: true,
+        stern3: false,
         RahmenB: true,
         RahmenS: false,
         RahmenG: true
@@ -107,10 +136,17 @@ describe("school leaderboard client", () => {
     const client = createLeaderboardClient();
     const syncRecord = { ...record, score: 501 };
     await client.submit(syncRecord);
+    await client.submit(syncRecord);
 
+    expect(setDoc).toHaveBeenCalledTimes(1);
     expect(setDoc).toHaveBeenCalledWith(
       "student-doc-ref",
       expect.objectContaining({
+        punkte: 900,
+        completedGames: 42,
+        stern1: true,
+        stern2: true,
+        stern3: true,
         RahmenB: true,
         RahmenS: false,
         RahmenG: true
@@ -118,15 +154,25 @@ describe("school leaderboard client", () => {
     );
   });
 
-  it("publishes the current highscore only when explicitly requested", async () => {
+  it("clamps overly long names, classes, and out-of-range scores to Firestore rule limits", async () => {
     const client = createLeaderboardClient();
+    const longRecord = {
+      ...record,
+      studentId: "student-limits",
+      name: "A".repeat(120),
+      className: "M".repeat(40),
+      score: 99_999
+    };
 
-    await client.submit(record, true);
+    await client.submit(longRecord);
 
-    expect(doc).toHaveBeenCalledWith({}, "highscores", "student-1__public");
     expect(setDoc).toHaveBeenCalledWith(
       "student-doc-ref",
-      expect.objectContaining({ öffentlich: true, ownerUid: "firebase-uid-1" })
+      expect.objectContaining({
+        name: "A".repeat(80),
+        klasse: "M".repeat(20),
+        punkte: 65_000
+      })
     );
   });
 
@@ -142,8 +188,8 @@ describe("school leaderboard client", () => {
       "student-1__public"
     ]);
     expect(setDoc).toHaveBeenCalledTimes(2);
-    expect(setDoc.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ öffentlich: false, punkte: 504 }));
-    expect(setDoc.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ öffentlich: true, punkte: 504 }));
+    expect(setDoc.mock.calls[0]?.[1]).toEqual(expect.objectContaining({ öffentlich: false, punkte: 504, name: "Max Mustermann" }));
+    expect(setDoc.mock.calls[1]?.[1]).toEqual(expect.objectContaining({ öffentlich: true, punkte: 504, name: "Max" }));
   });
 
   it("allows an explicit public resubmission of the same highscore", async () => {
@@ -157,13 +203,13 @@ describe("school leaderboard client", () => {
     expect(setDoc).toHaveBeenCalledTimes(2);
   });
 
-  it("treats Firestore permission-denied write failures as an unpublished highscore", async () => {
+  it("propagates Firestore permission-denied write failures instead of silently swallowing them", async () => {
     setDoc.mockRejectedValue({ code: "permission-denied" });
 
     const client = createLeaderboardClient();
     const failingRecord = { ...record, score: 502 };
 
-    await expect(client.submit(failingRecord)).resolves.toBeUndefined();
+    await expect(client.submit(failingRecord)).rejects.toEqual({ code: "permission-denied" });
     expect(setDoc).toHaveBeenCalledTimes(1);
   });
 
@@ -176,7 +222,7 @@ describe("school leaderboard client", () => {
     await expect(client.submit(failingRecord)).rejects.toThrow("network-error");
   });
 
-  it("loads the complete school list ordered by points without a client-side limit", async () => {
+  it("queries public entries with where(öffentlich == true), orderBy, and limit(100)", async () => {
     getDocs.mockResolvedValue({
       docs: [
         {
@@ -217,8 +263,10 @@ describe("school leaderboard client", () => {
     const client = createLeaderboardClient();
     const entries = await client.top(false);
 
-    expect(query).toHaveBeenCalledWith("highscores-ref", "order-by-ref");
+    expect(where).toHaveBeenCalledWith("öffentlich", "==", true);
     expect(orderBy).toHaveBeenCalledWith("punkte", "desc");
+    expect(limit).toHaveBeenCalledWith(100);
+    expect(query).toHaveBeenCalledWith("highscores-ref", "where-public-ref", "order-by-ref", "limit-ref");
     expect(getDocs).toHaveBeenCalledWith("query-ref");
     expect(entries).toEqual([
       {
@@ -252,6 +300,39 @@ describe("school leaderboard client", () => {
         öffentlich: true
       }
     ]);
+  });
+
+  it("queries all entries in teacher mode without public filter and with limit(500)", async () => {
+    getDocs.mockResolvedValue({
+      docs: [
+        {
+          data: () => ({
+            studentId: "student-public",
+            name: "Sophie",
+            klasse: "M2",
+            punkte: 700,
+            öffentlich: true
+          })
+        },
+        {
+          data: () => ({
+            studentId: "student-private",
+            name: "Max Mustermann",
+            klasse: "M1",
+            punkte: 650,
+            öffentlich: false
+          })
+        }
+      ]
+    });
+
+    const client = createLeaderboardClient();
+    const allEntries = await client.top(false, false);
+
+    expect(where).not.toHaveBeenCalled();
+    expect(orderBy).toHaveBeenCalledWith("punkte", "desc");
+    expect(limit).toHaveBeenCalledWith(500);
+    expect(allEntries.map((entry) => entry.studentId)).toEqual(["student-public", "student-private"]);
   });
 
   it("carries a newly added class from another duplicate student document when the selected record has no class", async () => {
@@ -320,6 +401,7 @@ describe("school leaderboard client", () => {
     const client = createLeaderboardClient();
     const entries = await client.top(false);
 
+    expect(entries).toHaveLength(1);
     expect(entries[0]).toEqual(expect.objectContaining({
       studentId: "student-1",
       score: 700,
@@ -327,10 +409,47 @@ describe("school leaderboard client", () => {
     }));
   });
 
-  it("uses the newest timestamp per student in the teacher view while keeping the newest public entry in the public view", async () => {
+  it("preserves the private full name in teacher view even when the public document has a newer timestamp", async () => {
+    getDocs.mockResolvedValue({
+      docs: [
+        {
+          data: () => ({
+            studentId: "student-1",
+            name: "Max",
+            klasse: "M8",
+            punkte: 700,
+            öffentlich: true,
+            timestamp: new Date("2026-09-12T12:05:00.000Z")
+          })
+        },
+        {
+          data: () => ({
+            studentId: "student-1",
+            name: "Max Mustermann",
+            klasse: "M8",
+            punkte: 700,
+            öffentlich: false,
+            timestamp: new Date("2026-09-12T12:00:00.000Z")
+          })
+        }
+      ]
+    });
+
+    const client = createLeaderboardClient();
+    const teacherEntries = await client.top(false, false);
+
+    expect(teacherEntries).toHaveLength(1);
+    expect(teacherEntries[0]).toEqual(expect.objectContaining({
+      studentId: "student-1",
+      name: "Max Mustermann",
+      score: 700
+    }));
+  });
+
+  it("uses the newest timestamp per student in teacher view while keeping only public entries in public view", async () => {
     const privateData = {
       studentId: "student-1",
-      name: "Max",
+      name: "Max Mustermann",
       klasse: "M1",
       punkte: 550,
       completedGames: 12,
@@ -345,6 +464,7 @@ describe("school leaderboard client", () => {
     };
     const publicData = {
       ...privateData,
+      name: "Max",
       punkte: 600,
       öffentlich: true,
       timestamp: new Date("2026-09-10T11:00:00.000Z")
@@ -372,7 +492,7 @@ describe("school leaderboard client", () => {
 
     expect(teacherEntries).toHaveLength(2);
     expect(teacherEntries.find((entry) => entry.studentId === "student-1")).toEqual(
-      expect.objectContaining({ score: 550, öffentlich: false })
+      expect.objectContaining({ score: 550, name: "Max Mustermann", öffentlich: false })
     );
 
     getDocs.mockResolvedValue({
@@ -385,46 +505,8 @@ describe("school leaderboard client", () => {
 
     const publicEntries = await client.top(false);
     expect(publicEntries.find((entry) => entry.studentId === "student-1")).toEqual(
-      expect.objectContaining({ score: 600, öffentlich: true })
+      expect.objectContaining({ score: 600, name: "Max", öffentlich: true })
     );
-  });
-
-  it("hides unpublished entries from the public list but keeps them in the complete list", async () => {
-    getDocs.mockResolvedValue({
-      docs: [
-        {
-          data: () => ({
-            studentId: "student-public",
-            name: "Sophie",
-            klasse: "M2",
-            punkte: 700,
-            RahmenB: true,
-            RahmenS: false,
-            RahmenG: true,
-            öffentlich: true
-          })
-        },
-        {
-          data: () => ({
-            studentId: "student-private",
-            name: "Max",
-            klasse: "M1",
-            punkte: 650,
-            RahmenB: false,
-            RahmenS: true,
-            RahmenG: false,
-            öffentlich: false
-          })
-        }
-      ]
-    });
-
-    const client = createLeaderboardClient();
-    const publicEntries = await client.top(false);
-    expect(publicEntries.map((entry) => entry.studentId)).toEqual(["student-public"]);
-
-    const allEntries = await client.top(false, false);
-    expect(allEntries.map((entry) => entry.studentId)).toEqual(["student-public", "student-private"]);
   });
 
   it("treats missing completed games, star fields, and frame fields as fallback values", async () => {

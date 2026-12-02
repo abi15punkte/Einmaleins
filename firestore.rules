@@ -1,92 +1,268 @@
 rules_version = '2';
 
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// Collections:
+//   - highscores/{entryId}      (Production)
+//   - highscores_dev/{entryId}  (Development / Staging)
+//
+// All other collections and subcollections are explicitly denied.
+//
+// Document IDs (strictly two documents per student):
+//   - "{studentId}__private" : öffentlich == false (full name; owner & teacher only)
+//   - "{studentId}__public"  : öffentlich == true  (first name only for DSGVO; readable by signed-in users)
+//
+// Fields (all 14 fields required, no extra fields allowed):
+//   - ownerUid       : string (required, == request.auth.uid, immutable once set)
+//   - studentId      : string (required, trimmed length >= 1, length <= 128, immutable, matches entryId prefix)
+//   - name           : string (required, trimmed length >= 1, length <= 80)
+//   - klasse         : string | null (required key, if string then length <= 20)
+//   - punkte         : int (required, 0..65000, monotonically non-decreasing)
+//   - completedGames : int (required, 0..100000, monotonically non-decreasing)
+//   - stern1         : bool (required, monotonic: true cannot revert to false)
+//   - stern2         : bool (required, monotonic: true cannot revert to false)
+//   - stern3         : bool (required, monotonic: true cannot revert to false)
+//   - RahmenB        : bool (required, monotonic: true cannot revert to false)
+//   - RahmenS        : bool (required, monotonic: true cannot revert to false)
+//   - RahmenG        : bool (required, monotonic: true cannot revert to false)
+//   - öffentlich     : bool (required, immutable: false for __private, true for __public)
+//   - timestamp      : timestamp (required, >= 2020-01-01 and <= request.time + 24h)
+//
+// Access Patterns & Queries:
+//   - Students sign in via Firebase Anonymous Auth (`ensureFirebaseAuth()`).
+//   - Teachers sign in via Email/Password and match either the teacher UID allowlist
+//     or the Admin-SDK custom claim `teacher == true`.
+//   - Student submit: getDoc(studentDoc) (including resource == null) -> setDoc(studentDoc).
+//   - Public leaderboard: where("öffentlich", "==", true), orderBy("punkte", "desc"), limit(100).
+//   - Teacher overview:   orderBy("punkte", "desc"), limit(500).
+//   - Deletes are disabled from all clients (`allow delete: if false;`).
+//
+// ===============================================================
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    match /highscores/{entryId} {
+    // ===============================================================
+    // Authentication & Authorization Helpers
+    // ===============================================================
 
-      function isSignedIn() {
-        return request.auth != null;
-      }
+    function isAuthenticated() {
+      return request.auth != null;
+    }
 
-      function isOwner(data) {
-        return isSignedIn()
-          && data.ownerUid is string
-          && data.ownerUid == request.auth.uid;
-      }
-
-      function validScoreFields(data) {
-        return data.ownerUid is string
-          && data.ownerUid == request.auth.uid
-          && data.studentId is string
-          && data.studentId != ""
-          && data.punkte is int
-          && data.punkte >= 0
-          && data.completedGames is int
-          && data.completedGames >= 0
-          && data.RahmenB is bool
-          && data.RahmenS is bool
-          && data.RahmenG is bool
-          && data['öffentlich'] is bool
-          && data.timestamp is timestamp;
-      }
-
-      function validEntryId(data) {
-        return entryId == data.studentId
-          || entryId == data.studentId + "__private"
-          || entryId == data.studentId + "__public";
-      }
-
-      function validVisibilityForNewEntry(data) {
-        return entryId == data.studentId
-          || (entryId == data.studentId + "__private" && data['öffentlich'] == false)
-          || (entryId == data.studentId + "__public" && data['öffentlich'] == true);
-      }
-
-      function validVisibilityForExistingEntry(resourceData, requestData) {
-        return entryId == resourceData.studentId
-          || (entryId == resourceData.studentId + "__private"
-              && resourceData['öffentlich'] == false
-              && requestData['öffentlich'] == false)
-          || (entryId == resourceData.studentId + "__public"
-              && resourceData['öffentlich'] == true
-              && requestData['öffentlich'] == true);
-      }
-
-      // Public leaderboard entries remain readable for now.
-      // Private entries are readable only by their authenticated owner.
-      allow read: if resource.data['öffentlich'] == true
-                  || isOwner(resource.data);
-
-      allow create: if
-        isSignedIn()
-        && validScoreFields(request.resource.data)
-        && validEntryId(request.resource.data)
-        && validVisibilityForNewEntry(request.resource.data);
-
-      allow update: if
-        isOwner(resource.data)
-        && resource.data.studentId == request.resource.data.studentId
-        && request.resource.data.ownerUid == resource.data.ownerUid
-        && validScoreFields(request.resource.data)
-        && validEntryId(request.resource.data)
-        && validVisibilityForExistingEntry(resource.data, request.resource.data)
-        && request.resource.data.punkte >= resource.data.punkte
-        && request.resource.data.completedGames >= resource.data.completedGames
+    // Teacher authorization:
+    // Requires Email/Password sign-in AND either:
+    //   1. UID in the explicit allowlist below, OR
+    //   2. Firebase Auth custom claim `teacher == true` (set via Admin SDK).
+    //
+    // SETUP REQUIRED: Replace 'REPLACE_WITH_TEACHER_UID' with the real teacher UID
+    // from Firebase Console -> Authentication -> Users before using teacher mode.
+    // This placeholder string cannot accidentally match a real Firebase Auth UID.
+    function isTeacher() {
+      return isAuthenticated()
+        && 'firebase' in request.auth.token
+        && request.auth.token.firebase.get('sign_in_provider', '') == 'password'
         && (
-          request.resource.data.RahmenB == true
-          || resource.data.get('RahmenB', false) == false
-        )
-        && (
-          request.resource.data.RahmenS == true
-          || resource.data.get('RahmenS', false) == false
-        )
-        && (
-          request.resource.data.RahmenG == true
-          || resource.data.get('RahmenG', false) == false
+          request.auth.uid in [
+            'REPLACE_WITH_TEACHER_UID'
+          ]
+          || request.auth.token.get('teacher', false) == true
         );
+    }
 
+    function isOwner(data) {
+      return isAuthenticated()
+        && 'ownerUid' in data
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid;
+    }
+
+    // TEMPORARY MIGRATION HELPER for legacy `main` documents created without `ownerUid`.
+    // Allows a signed-in client to read (single-doc `get` ONLY, never `list`) and claim
+    // a legacy document once on its next valid update, permanently locking `ownerUid`.
+    //
+    // SECURITY WARNING / TODO: Remove `isLegacyUnowned` from `get` and `update` as soon
+    // as all active legacy documents have been migrated or backfilled with `ownerUid`!
+    function isLegacyUnowned(entryId, data) {
+      return isAuthenticated()
+        && !('ownerUid' in data)
+        && 'studentId' in data
+        && data.studentId is string
+        && data.studentId.size() >= 1
+        && data.studentId.size() <= 128
+        && (
+          entryId == data.studentId + '__private'
+          || entryId == data.studentId + '__public'
+        );
+    }
+
+    function validOwnerTransition(entryId, resourceData, requestData) {
+      return (isOwner(resourceData) && requestData.ownerUid == resourceData.ownerUid)
+        || (isLegacyUnowned(entryId, resourceData) && requestData.ownerUid == request.auth.uid);
+    }
+
+    // ===============================================================
+    // Schema & Domain Validators (MUST be called in create AND update)
+    // ===============================================================
+
+    function allowedScoreFields() {
+      return [
+        'ownerUid',
+        'studentId',
+        'name',
+        'klasse',
+        'punkte',
+        'completedGames',
+        'stern1',
+        'stern2',
+        'stern3',
+        'RahmenB',
+        'RahmenS',
+        'RahmenG',
+        'öffentlich',
+        'timestamp'
+      ];
+    }
+
+    function existingIntOrZero(data, field) {
+      return field in data && data[field] is int ? data[field] : 0;
+    }
+
+    function existingBoolOrFalse(data, field) {
+      return field in data && data[field] is bool ? data[field] : false;
+    }
+
+    function isValidScoreEntry(data) {
+      return isAuthenticated()
+        && data.keys().hasOnly(allowedScoreFields())
+        && data.keys().hasAll(allowedScoreFields())
+        && data.ownerUid is string
+        && data.ownerUid == request.auth.uid
+        && data.studentId is string
+        && data.studentId.trim().size() >= 1
+        && data.studentId.size() <= 128
+        && data.name is string
+        && data.name.trim().size() >= 1
+        && data.name.size() <= 80
+        && (data.klasse == null || (data.klasse is string && data.klasse.size() <= 20))
+        && data.punkte is int
+        && data.punkte >= 0
+        && data.punkte <= 65000
+        && data.completedGames is int
+        && data.completedGames >= 0
+        && data.completedGames <= 100000
+        && data.stern1 is bool
+        && data.stern2 is bool
+        && data.stern3 is bool
+        && data.RahmenB is bool
+        && data.RahmenS is bool
+        && data.RahmenG is bool
+        && data['öffentlich'] is bool
+        && data.timestamp is timestamp
+        && data.timestamp >= timestamp.date(2020, 1, 1)
+        && data.timestamp <= request.time + duration.value(24, 'h');
+    }
+
+    function validVisibilityForNewEntry(entryId, data) {
+      return (entryId == data.studentId + '__private' && data['öffentlich'] == false)
+        || (entryId == data.studentId + '__public' && data['öffentlich'] == true);
+    }
+
+    function validVisibilityForExistingEntry(entryId, resourceData, requestData) {
+      return (
+          entryId == resourceData.studentId + '__private'
+          && !existingBoolOrFalse(resourceData, 'öffentlich')
+          && requestData['öffentlich'] == false
+        ) || (
+          entryId == resourceData.studentId + '__public'
+          && resourceData.get('öffentlich', true) == true
+          && requestData['öffentlich'] == true
+        );
+    }
+
+    function validMonotonicProgression(resourceData, requestData) {
+      return requestData.punkte >= existingIntOrZero(resourceData, 'punkte')
+        && requestData.completedGames >= existingIntOrZero(resourceData, 'completedGames')
+        && (requestData.stern1 == true || !existingBoolOrFalse(resourceData, 'stern1'))
+        && (requestData.stern2 == true || !existingBoolOrFalse(resourceData, 'stern2'))
+        && (requestData.stern3 == true || !existingBoolOrFalse(resourceData, 'stern3'))
+        && (requestData.RahmenB == true || !existingBoolOrFalse(resourceData, 'RahmenB'))
+        && (requestData.RahmenS == true || !existingBoolOrFalse(resourceData, 'RahmenS'))
+        && (requestData.RahmenG == true || !existingBoolOrFalse(resourceData, 'RahmenG'));
+    }
+
+    function canGetScore(entryId) {
+      return isAuthenticated() && (
+        resource == null
+        || resource.data.get('öffentlich', false) == true
+        || isOwner(resource.data)
+        || isTeacher()
+        || isLegacyUnowned(entryId, resource.data)
+      );
+    }
+
+    function canCreateScore(entryId) {
+      return isAuthenticated()
+        && isValidScoreEntry(request.resource.data)
+        && validVisibilityForNewEntry(entryId, request.resource.data);
+    }
+
+    function canUpdateScore(entryId) {
+      return isAuthenticated()
+        && isValidScoreEntry(request.resource.data)
+        && 'studentId' in resource.data
+        && resource.data.studentId is string
+        && resource.data.studentId == request.resource.data.studentId
+        && validOwnerTransition(entryId, resource.data, request.resource.data)
+        && validVisibilityForExistingEntry(entryId, resource.data, request.resource.data)
+        && validMonotonicProgression(resource.data, request.resource.data);
+    }
+
+    // ===============================================================
+    // Collection Rules: Production & Development Highscores
+    // ===============================================================
+
+    match /highscores/{entryId} {
+      allow get: if canGetScore(entryId);
+
+      // Query-provable list rules with bounded query limits:
+      // - Teachers: full collection overview up to limit(500)
+      // - Signed-in students: public leaderboard (where("öffentlich", "==", true), limit(100))
+      //   or own documents (where("ownerUid", "==", auth.uid), limit(100))
+      // Legacy unowned private docs are intentionally excluded from `list`.
+      allow list: if isAuthenticated() && (
+        (isTeacher() && request.query.limit != null && request.query.limit <= 500)
+        || (resource.data['öffentlich'] == true && request.query.limit != null && request.query.limit <= 100)
+        || (resource.data.ownerUid == request.auth.uid && request.query.limit != null && request.query.limit <= 100)
+      );
+
+      allow create: if canCreateScore(entryId);
+      allow update: if canUpdateScore(entryId);
       allow delete: if false;
+    }
+
+    match /highscores_dev/{entryId} {
+      allow get: if canGetScore(entryId);
+
+      allow list: if isAuthenticated() && (
+        (isTeacher() && request.query.limit != null && request.query.limit <= 500)
+        || (resource.data['öffentlich'] == true && request.query.limit != null && request.query.limit <= 100)
+        || (resource.data.ownerUid == request.auth.uid && request.query.limit != null && request.query.limit <= 100)
+      );
+
+      allow create: if canCreateScore(entryId);
+      allow update: if canUpdateScore(entryId);
+      allow delete: if false;
+    }
+
+    // ===============================================================
+    // Default Deny (all other collections and subcollections)
+    // ===============================================================
+
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
