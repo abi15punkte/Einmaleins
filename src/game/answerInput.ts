@@ -1,4 +1,4 @@
-import type { Task } from "./tasks";
+import { evaluateTask, type Operation, type Task } from "./tasks";
 
 export type AnswerInputStatus =
   | "waiting"
@@ -15,8 +15,8 @@ export interface AnswerInputResult {
   answer: number | null;
 }
 
-export function expectedAnswer(task: Task): number {
-  return task[0] * task[1];
+export function expectedAnswer(task: Task, operation: Operation = "multiply"): number {
+  return evaluateTask(task, operation);
 }
 
 export function createAnswerInput(): AnswerInputState {
@@ -29,7 +29,8 @@ export function createAnswerInput(): AnswerInputState {
 export function pressDigit(
   task: Task,
   state: AnswerInputState,
-  digit: number
+  digit: number,
+  operation: Operation = "multiply"
 ): AnswerInputResult {
   if (!Number.isInteger(digit) || digit < 0 || digit > 9) {
     throw new Error("Digit must be an integer from 0 to 9.");
@@ -42,7 +43,7 @@ export function pressDigit(
     };
   }
 
-  const expected = expectedAnswer(task);
+  const expected = expectedAnswer(task, operation);
   const expectedText = String(expected);
   const entered = `${state.entered}${digit}`;
 

@@ -1,5 +1,52 @@
 export type Task = readonly [number, number];
 
+export type Operation = "multiply" | "add" | "subtract" | "divide";
+
+export interface OperationMeta {
+  id: Operation;
+  label: string;
+  symbol: string;
+  ariaLabel: string;
+}
+
+export const OPERATIONS: readonly Operation[] = [
+  "multiply",
+  "add",
+  "subtract",
+  "divide"
+] as const;
+
+export const OPERATION_META: Readonly<Record<Operation, OperationMeta>> = {
+  multiply: {
+    id: "multiply",
+    label: "Einmaleins",
+    symbol: "·",
+    ariaLabel: "Einmaleins (Multiplikation)"
+  },
+  add: {
+    id: "add",
+    label: "Addition",
+    symbol: "+",
+    ariaLabel: "Addition (Plus)"
+  },
+  subtract: {
+    id: "subtract",
+    label: "Subtraktion",
+    symbol: "\u2212",
+    ariaLabel: "Subtraktion (Minus)"
+  },
+  divide: {
+    id: "divide",
+    label: "Division",
+    symbol: ":",
+    ariaLabel: "Division (Geteilt)"
+  }
+};
+
+export function isOperation(value: unknown): value is Operation {
+  return value === "multiply" || value === "add" || value === "subtract" || value === "divide";
+}
+
 export const POOLS: readonly (readonly Task[])[] = [
   [
     [2, 2],
@@ -128,4 +175,41 @@ export function multiply(task: Task): number {
 
 export function swapFactors(task: Task): Task {
   return [task[1], task[0]];
+}
+
+/**
+ * Leitet aus einem Basis-Zahlenpaar [u, v] die angezeigten Operanden [left, right]
+ * fuer die gewaehlte Rechenart ab:
+ * - multiply / add: [u, v] -> u · v bzw. u + v
+ * - subtract:       [u + v, v] -> (u + v) − v = u (bei u >= v groesseres Ergebnis, bei u <= v kleineres)
+ * - divide:         [u * v, v] -> (u * v) : v = u (bei u >= v groesseres Ergebnis, bei u <= v kleineres)
+ */
+export function taskForOperation(pair: Task, operation: Operation = "multiply"): Task {
+  const [a, b] = pair;
+  switch (operation) {
+    case "multiply":
+    case "add":
+      return [a, b];
+    case "subtract":
+      return [a + b, b];
+    case "divide":
+      return [a * b, b];
+  }
+}
+
+export function evaluateTask(task: Task, operation: Operation = "multiply"): number {
+  const [left, right] = task;
+  switch (operation) {
+    case "multiply":
+      return left * right;
+    case "add":
+      return left + right;
+    case "subtract":
+      return left - right;
+    case "divide":
+      if (right === 0) {
+        throw new Error("Division by zero is not allowed.");
+      }
+      return left / right;
+  }
 }

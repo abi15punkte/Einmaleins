@@ -1,6 +1,7 @@
 import { createLeaderboardClient, type LeaderboardEntry } from "./game/leaderboard";
 import { highestUnlockedFrame } from "./game/frameUnlocks";
 import { getPersonalBackgroundAsset } from "./game/highscore";
+import { OPERATIONS, OPERATION_META, isOperation, type Operation } from "./game/tasks";
 import { auth, signInTeacher, signOutTeacher } from "./firebase";
 import "./style.css";
 import "./responsive.css";
@@ -95,6 +96,51 @@ function installStyles(root: HTMLElement): void {
       padding: 8px 14px;
       font-weight: 700;
       cursor: pointer;
+    }
+    .operation-tabs {
+      width: min(100%, 860px);
+      margin: 0 auto 12px;
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      position: relative;
+      z-index: 20002;
+    }
+    .operation-tab {
+      min-height: 46px;
+      padding: 8px 10px;
+      border: 1px solid rgba(23,32,51,.12);
+      border-radius: 14px;
+      background: rgba(255,255,255,.92);
+      color: #172033;
+      font-weight: 800;
+      font-size: .98rem;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      box-shadow: 0 6px 18px rgba(23,32,51,.06);
+      transition: transform 100ms ease, background 120ms ease, color 120ms ease, border-color 120ms ease;
+    }
+    .operation-tab:hover {
+      border-color: rgba(82,175,231,.55);
+      transform: translateY(-1px);
+    }
+    .operation-tab.is-active {
+      background: linear-gradient(145deg, #68c9f4, #52afe7);
+      border-color: rgba(82,175,231,.55);
+      color: #ffffff;
+      box-shadow: 0 8px 20px rgba(51,93,145,.18);
+    }
+    .operation-tab-symbol {
+      font-size: 1.2rem;
+      font-weight: 900;
+      line-height: 1;
+    }
+    @media (max-width: 640px) {
+      .operation-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+      .operation-tab { min-height: 42px; font-size: .9rem; }
     }
     .teacher-login-card {
       width: min(100%, 440px);
@@ -454,13 +500,40 @@ function renderTeacherLogin(overlay: HTMLElement, onAuthenticated: () => void): 
   });
 }
 
+function resolveInitialOperation(): Operation {
+  const raw = new URLSearchParams(window.location.search).get("op");
+  return isOperation(raw) ? raw : "multiply";
+}
+
+function syncOperationUrlParam(operation: Operation): void {
+  try {
+    const url = new URL(window.location.href);
+    if (operation === "multiply") {
+      url.searchParams.delete("op");
+    } else {
+      url.searchParams.set("op", operation);
+    }
+    window.history.replaceState(null, "", url.pathname + url.search + url.hash);
+  } catch {
+    // URL-Aktualisierung ist rein kosmetisch.
+  }
+}
+
 async function mountLeaderboard(overlay: HTMLElement, teacherMode: boolean): Promise<void> {
+  let currentOperation: Operation = resolveInitialOperation();
+  let loadSeq = 0;
+
   const toolbarHtml = teacherMode
     ? `<div class="teacher-toolbar"><span>Lehrer-Ansicht (alle Einträge inkl. privat)</span><button type="button" id="teacher-logout">Abmelden</button></div>`
     : "";
+  const tabsHtml = `<nav class="operation-tabs" aria-label="Rechenart wählen">${OPERATIONS.map((op) => {
+    const meta = OPERATION_META[op];
+    return `<button type="button" class="operation-tab${op === currentOperation ? " is-active" : ""}" data-op="${op}" aria-pressed="${op === currentOperation ? "true" : "false"}"><span class="operation-tab-symbol" aria-hidden="true">${escapeHtml(meta.symbol)}</span><span>${escapeHtml(meta.label)}</span></button>`;
+  }).join("")}</nav>`;
 
   overlay.innerHTML = `
     ${toolbarHtml}
+    ${tabsHtml}
     <div class="highscore-list-scroll" role="list" aria-label="Rangliste" aria-busy="true"></div>
     <p class="school-highscore-status" aria-live="polite">Highscoreliste wird geladen …</p>
   `;
@@ -469,16 +542,27 @@ async function mountLeaderboard(overlay: HTMLElement, teacherMode: boolean): Pro
   const status = overlay.querySelector<HTMLElement>(".school-highscore-status");
   if (!list || !status) throw new Error("Public highscore UI could not be initialized.");
 
-  const client = createLeaderboardClient();
-
   const refresh = async (initial: boolean): Promise<void> => {
+    const seq = ++loadSeq;
+    const operation = currentOperation;
+    const opLabel = OPERATION_META[operation].label;
+    document.title = `${opLabel} – Highscoreliste`;
+    if (initial) {
+      list.setAttribute("aria-busy", "true");
+      status.classList.remove("error");
+      status.textContent = `${opLabel}-Highscoreliste wird geladen …`;
+    }
+
     try {
+      const client = createLeaderboardClient(undefined, undefined, operation);
       const entries = await client.top(false, !teacherMode);
+      if (seq !== loadSeq) return;
       renderList(list, entries, teacherMode);
       list.setAttribute("aria-busy", "false");
       status.classList.remove("error");
-      status.textContent = `Automatische Aktualisierung · ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
+      status.textContent = `${opLabel} · Automatische Aktualisierung · ${new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" })}`;
     } catch (error) {
+      if (seq !== loadSeq) return;
       list.setAttribute("aria-busy", "false");
       status.classList.add("error");
       const errorCode = error && typeof error === "object" && "code" in error
@@ -494,6 +578,21 @@ async function mountLeaderboard(overlay: HTMLElement, teacherMode: boolean): Pro
       if (initial) renderList(list, [], teacherMode);
     }
   };
+
+  overlay.querySelectorAll<HTMLButtonElement>(".operation-tab").forEach((button) => {
+    button.addEventListener("click", () => {
+      const raw = button.dataset.op;
+      if (!isOperation(raw) || raw === currentOperation) return;
+      currentOperation = raw;
+      syncOperationUrlParam(currentOperation);
+      overlay.querySelectorAll<HTMLButtonElement>(".operation-tab").forEach((tab) => {
+        const active = tab.dataset.op === currentOperation;
+        tab.classList.toggle("is-active", active);
+        tab.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      void refresh(true);
+    });
+  });
 
   await refresh(true);
 

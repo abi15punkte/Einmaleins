@@ -5,6 +5,7 @@ import {
   type PendingSyncRecord
 } from "./highscore";
 import type { LeaderboardClient } from "./leaderboard";
+import type { Operation } from "./tasks";
 
 export interface SyncResult {
   attempted: number;
@@ -12,33 +13,37 @@ export interface SyncResult {
   failed: number;
 }
 
-let syncInFlight: Promise<SyncResult> | null = null;
+const syncInFlightByOperation = new Map<Operation, Promise<SyncResult>>();
 
 export function syncPendingHighscores(
-  client: LeaderboardClient
+  client: LeaderboardClient,
+  operation: Operation = "multiply"
 ): Promise<SyncResult> {
-  if (syncInFlight !== null) {
-    return syncInFlight;
+  const active = syncInFlightByOperation.get(operation);
+  if (active !== undefined) {
+    return active;
   }
 
-  syncInFlight = runSyncPendingHighscores(client).finally(() => {
-    syncInFlight = null;
+  const pendingPromise = runSyncPendingHighscores(client, operation).finally(() => {
+    syncInFlightByOperation.delete(operation);
   });
+  syncInFlightByOperation.set(operation, pendingPromise);
 
-  return syncInFlight;
+  return pendingPromise;
 }
 
 async function runSyncPendingHighscores(
-  client: LeaderboardClient
+  client: LeaderboardClient,
+  operation: Operation
 ): Promise<SyncResult> {
-  const pending: PendingSyncRecord[] = loadPendingSyncRecords();
+  const pending: PendingSyncRecord[] = loadPendingSyncRecords(operation);
   let synced = 0;
   let failed = 0;
 
   for (const entry of pending) {
     try {
       await client.submit(entry.record);
-      removePendingSyncRecord(entry.record.studentId, entry.record.score);
+      removePendingSyncRecord(entry.record.studentId, entry.record.score, operation);
       synced += 1;
     } catch {
       failed += 1;
@@ -52,6 +57,9 @@ async function runSyncPendingHighscores(
   };
 }
 
-export function queueHighscoreForSync(record: PendingSyncRecord["record"]): void {
-  queuePendingSyncRecord(record, new Date().toISOString());
+export function queueHighscoreForSync(
+  record: PendingSyncRecord["record"],
+  operation: Operation = "multiply"
+): void {
+  queuePendingSyncRecord(record, new Date().toISOString(), operation);
 }

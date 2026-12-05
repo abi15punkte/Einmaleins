@@ -1,3 +1,5 @@
+import type { Operation } from "./tasks";
+
 export type FrameId = "B" | "S" | "G";
 
 export interface FrameUnlocks {
@@ -28,9 +30,13 @@ function getStorage(): StorageLike {
   return memoryStorageAdapter;
 }
 
-function loadStoredFrameUnlocks(): StoredFrameUnlocks[] {
+function frameUnlocksKey(operation: Operation = "multiply"): string {
+  return operation === "multiply" ? FRAME_UNLOCKS_KEY : `${FRAME_UNLOCKS_KEY}.${operation}`;
+}
+
+function loadStoredFrameUnlocks(operation: Operation = "multiply"): StoredFrameUnlocks[] {
   try {
-    const raw = getStorage().getItem(FRAME_UNLOCKS_KEY);
+    const raw = getStorage().getItem(frameUnlocksKey(operation));
     if (!raw) return [];
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return [];
@@ -47,8 +53,8 @@ function loadStoredFrameUnlocks(): StoredFrameUnlocks[] {
   }
 }
 
-function saveStoredFrameUnlocks(records: StoredFrameUnlocks[]): void {
-  getStorage().setItem(FRAME_UNLOCKS_KEY, JSON.stringify(records));
+function saveStoredFrameUnlocks(records: StoredFrameUnlocks[], operation: Operation = "multiply"): void {
+  getStorage().setItem(frameUnlocksKey(operation), JSON.stringify(records));
 }
 
 export function evaluateFrameUnlocks(errorRate: number | null, reachedLevel: number): FrameUnlocks {
@@ -63,8 +69,8 @@ export function evaluateFrameUnlocks(errorRate: number | null, reachedLevel: num
   };
 }
 
-export function loadFrameUnlocks(studentId: string): FrameUnlocks {
-  const record = loadStoredFrameUnlocks().find((entry) => entry.studentId === studentId);
+export function loadFrameUnlocks(studentId: string, operation: Operation = "multiply"): FrameUnlocks {
+  const record = loadStoredFrameUnlocks(operation).find((entry) => entry.studentId === studentId);
   return {
     rahmenB: record?.rahmenB === true,
     rahmenS: record?.rahmenS === true,
@@ -72,8 +78,12 @@ export function loadFrameUnlocks(studentId: string): FrameUnlocks {
   };
 }
 
-export function mergeFrameUnlocks(studentId: string, remoteUnlocks: Partial<FrameUnlocks>): FrameUnlocks {
-  const records = loadStoredFrameUnlocks();
+export function mergeFrameUnlocks(
+  studentId: string,
+  remoteUnlocks: Partial<FrameUnlocks>,
+  operation: Operation = "multiply"
+): FrameUnlocks {
+  const records = loadStoredFrameUnlocks(operation);
   const existing = records.find((entry) => entry.studentId === studentId);
   const merged: StoredFrameUnlocks = {
     studentId,
@@ -88,7 +98,7 @@ export function mergeFrameUnlocks(studentId: string, remoteUnlocks: Partial<Fram
     records.push(merged);
   }
 
-  saveStoredFrameUnlocks(records);
+  saveStoredFrameUnlocks(records, operation);
   return {
     rahmenB: merged.rahmenB,
     rahmenS: merged.rahmenS,
@@ -99,9 +109,10 @@ export function mergeFrameUnlocks(studentId: string, remoteUnlocks: Partial<Fram
 export function recordFrameUnlocks(
   studentId: string,
   errorRate: number | null,
-  reachedLevel: number
+  reachedLevel: number,
+  operation: Operation = "multiply"
 ): FrameUnlocks {
-  const records = loadStoredFrameUnlocks();
+  const records = loadStoredFrameUnlocks(operation);
   const existing = records.find((entry) => entry.studentId === studentId);
   const earned = evaluateFrameUnlocks(errorRate, reachedLevel);
   const merged: StoredFrameUnlocks = {
@@ -117,7 +128,7 @@ export function recordFrameUnlocks(
     records.push(merged);
   }
 
-  saveStoredFrameUnlocks(records);
+  saveStoredFrameUnlocks(records, operation);
   return {
     rahmenB: merged.rahmenB,
     rahmenS: merged.rahmenS,
@@ -130,6 +141,10 @@ export function highestUnlockedFrame(unlocks: FrameUnlocks): FrameId | null {
   if (unlocks.rahmenS) return "S";
   if (unlocks.rahmenB) return "B";
   return null;
+}
+
+export function resetFrameUnlocksStorageForTests(): void {
+  memoryStorage.clear();
 }
 
 export type LeaderboardEntry = import("./leaderboard").LeaderboardEntry;

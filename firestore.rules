@@ -5,8 +5,14 @@ rules_version = '2';
 // ===============================================================
 //
 // Collections:
-//   - highscores/{entryId}      (Production)
-//   - highscores_dev/{entryId}  (Development / Staging)
+//   - highscores/{entryId}              (Production – Einmaleins)
+//   - highscores_dev/{entryId}          (Development / Staging – Einmaleins)
+//   - highscores_add/{entryId}          (Production – Addition)
+//   - highscores_add_dev/{entryId}      (Development / Staging – Addition)
+//   - highscores_subtract/{entryId}     (Production – Subtraktion)
+//   - highscores_subtract_dev/{entryId} (Development / Staging – Subtraktion)
+//   - highscores_divide/{entryId}       (Production – Division)
+//   - highscores_divide_dev/{entryId}   (Development / Staging – Division)
 //
 // All other collections and subcollections are explicitly denied.
 //
@@ -241,6 +247,90 @@ service cloud.firestore {
     }
 
     match /highscores_dev/{entryId} {
+      allow get: if canGetScore(entryId);
+
+      allow list: if isAuthenticated() && (
+        (isTeacher() && request.query.limit != null && request.query.limit <= 500)
+        || (resource.data['öffentlich'] == true && request.query.limit != null && request.query.limit <= 100)
+        || (resource.data.ownerUid == request.auth.uid && request.query.limit != null && request.query.limit <= 100)
+      );
+
+      allow create: if canCreateScore(entryId);
+      allow update: if canUpdateScore(entryId);
+      allow delete: if false;
+    }
+
+    match /highscores_add/{entryId} {
+      allow get: if canGetScore(entryId);
+
+      allow list: if isAuthenticated() && (
+        (isTeacher() && request.query.limit != null && request.query.limit <= 500)
+        || (resource.data['öffentlich'] == true && request.query.limit != null && request.query.limit <= 100)
+        || (resource.data.ownerUid == request.auth.uid && request.query.limit != null && request.query.limit <= 100)
+      );
+
+      allow create: if canCreateScore(entryId);
+      allow update: if canUpdateScore(entryId);
+      allow delete: if false;
+    }
+
+    match /highscores_add_dev/{entryId} {
+      allow get: if canGetScore(entryId);
+
+      allow list: if isAuthenticated() && (
+        (isTeacher() && request.query.limit != null && request.query.limit <= 500)
+        || (resource.data['öffentlich'] == true && request.query.limit != null && request.query.limit <= 100)
+        || (resource.data.ownerUid == request.auth.uid && request.query.limit != null && request.query.limit <= 100)
+      );
+
+      allow create: if canCreateScore(entryId);
+      allow update: if canUpdateScore(entryId);
+      allow delete: if false;
+    }
+
+    match /highscores_subtract/{entryId} {
+      allow get: if canGetScore(entryId);
+
+      allow list: if isAuthenticated() && (
+        (isTeacher() && request.query.limit != null && request.query.limit <= 500)
+        || (resource.data['öffentlich'] == true && request.query.limit != null && request.query.limit <= 100)
+        || (resource.data.ownerUid == request.auth.uid && request.query.limit != null && request.query.limit <= 100)
+      );
+
+      allow create: if canCreateScore(entryId);
+      allow update: if canUpdateScore(entryId);
+      allow delete: if false;
+    }
+
+    match /highscores_subtract_dev/{entryId} {
+      allow get: if canGetScore(entryId);
+
+      allow list: if isAuthenticated() && (
+        (isTeacher() && request.query.limit != null && request.query.limit <= 500)
+        || (resource.data['öffentlich'] == true && request.query.limit != null && request.query.limit <= 100)
+        || (resource.data.ownerUid == request.auth.uid && request.query.limit != null && request.query.limit <= 100)
+      );
+
+      allow create: if canCreateScore(entryId);
+      allow update: if canUpdateScore(entryId);
+      allow delete: if false;
+    }
+
+    match /highscores_divide/{entryId} {
+      allow get: if canGetScore(entryId);
+
+      allow list: if isAuthenticated() && (
+        (isTeacher() && request.query.limit != null && request.query.limit <= 500)
+        || (resource.data['öffentlich'] == true && request.query.limit != null && request.query.limit <= 100)
+        || (resource.data.ownerUid == request.auth.uid && request.query.limit != null && request.query.limit <= 100)
+      );
+
+      allow create: if canCreateScore(entryId);
+      allow update: if canUpdateScore(entryId);
+      allow delete: if false;
+    }
+
+    match /highscores_divide_dev/{entryId} {
       allow get: if canGetScore(entryId);
 
       allow list: if isAuthenticated() && (

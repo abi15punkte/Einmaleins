@@ -75,6 +75,7 @@
 /* Regelmäßiger, kurzer Aufmerksamkeitshinweis für Start und Neustart. */
 .mode-actions .mode-card,
 .result-card > #again,
+.result-card .result-footer-actions #again,
 .result-highscore-action {
   animation: attention-cue 3s ease-in-out infinite;
   transform-origin: center;
@@ -206,6 +207,7 @@
 @media (prefers-reduced-motion: reduce) {
   .mode-actions .mode-card,
   .result-card > #again,
+  .result-card .result-footer-actions #again,
   .result-highscore-action,
   .keypad-key:active,
   .points-fly,
