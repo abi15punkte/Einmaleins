@@ -68,12 +68,17 @@
     filter: grayscale(1) !important; opacity: 0.35 !important;
   }
 
-  .result-card > #again {
+  .result-card > #again,
+  .result-card .result-footer-actions #again {
     width: 100% !important; margin-top: 1.6vh !important; background: linear-gradient(145deg, #68c9f4 0%, #52afe7 55%, #3799d6 100%) !important;
     color: #ffffff !important; border: 1px solid rgb(82 175 231 / 34%) !important;
     box-shadow: 0 9px 22px rgb(82 175 231 / 24%), inset 0 1px 0 rgb(255 255 255 / 30%) !important;
   }
-  .result-card > #again:hover {
+  .result-card .result-footer-actions #again {
+    margin-top: 0 !important;
+  }
+  .result-card > #again:hover,
+  .result-card .result-footer-actions #again:hover {
     background: linear-gradient(145deg, #79d0f7 0%, #52afe7 55%, #3799d6 100%) !important;
     border-color: rgb(82 175 231 / 46%) !important; box-shadow: 0 12px 26px rgb(82 175 231 / 28%), inset 0 1px 0 rgb(255 255 255 / 34%) !important;
   }

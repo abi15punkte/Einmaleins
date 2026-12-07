@@ -2,12 +2,13 @@ import "./style.css";
 import "./orientation-lock.js";
 import { GameEngine, GAME_DURATION_MS } from "./game/engine";
 import { GameController } from "./game/gameController";
+import { OPERATIONS, OPERATION_META, isOperation, type Operation } from "./game/tasks";
 import { multiplierForStreak } from "./game/scoring";
 import { applyManagedStudentIdentity, loadManagedStudentIdentity } from "./game/jamfIdentity";
 import { recordFrameUnlocks } from "./game/frameUnlocks";
 import { evaluateResult, loadPersonalHighscore, loadStudentIdentity, saveStudentIdentity, type HighscoreEvaluation, type StudentIdentity } from "./game/highscore";
 import { queueHighscoreForSync, syncPendingHighscores } from "./game/highscoreSync";
-import { createLeaderboardClient, type LeaderboardClient } from "./game/leaderboard";
+import { createLeaderboardClient } from "./game/leaderboard";
 import { initHighscoreFlow } from "./game/highscoreFlow";
 import { prepareStartupImages } from "./startupImages";
 import "./start-class-mascot.css";
@@ -67,7 +68,7 @@ async function disableDevelopmentServiceWorker(): Promise<void> {
   }
 }
 
-type Screen = "start" | "game" | "result";
+type Screen = "operation" | "start" | "game" | "result";
 type PracticeMode = "highscore" | "free";
 type AnswerPresentation = {
   factorA: string;
@@ -203,7 +204,8 @@ async function checkForLatestBuild(): Promise<boolean> {
 const app = getRequiredElement<HTMLDivElement>("#app");
 let engine = new GameEngine();
 let controller = new GameController(engine);
-let screen: Screen = "start";
+let screen: Screen = "operation";
+let selectedOperation: Operation = "multiply";
 let practiceMode: PracticeMode = "highscore";
 let wrongAnswerTimer: number | null = null;
 let answerFeedbackTimer: number | null = null;
@@ -211,7 +213,6 @@ let gameTimer: number | null = null;
 let answerPresentation: AnswerPresentation = null;
 let resultEvaluation: HighscoreEvaluation | null = null;
 let student: StudentIdentity = loadResolvedStudentIdentity();
-let leaderboardClient: LeaderboardClient | null = createLeaderboardClient();
 
 function loadResolvedStudentIdentity(): StudentIdentity {
   const managedIdentity = loadManagedStudentIdentity();
@@ -238,15 +239,19 @@ function refreshManagedStudentIdentity(): boolean {
 }
 
 function flushPendingHighscores(): void {
-  if (!leaderboardClient) return;
-  void syncPendingHighscores(leaderboardClient).catch(() => {
-    // Ausstehende Eintraege bleiben fuer den naechsten Online-Versuch erhalten.
-  });
+  for (const operation of OPERATIONS) {
+    const client = createLeaderboardClient(undefined, undefined, operation);
+    void syncPendingHighscores(client, operation).catch(() => {
+      // Ausstehende Eintraege bleiben fuer den naechsten Online-Versuch erhalten.
+    });
+  }
 }
 
 function handleManagedIdentityRefresh(): void {
   const changed = refreshManagedStudentIdentity();
-  if (changed && screen === "start") {
+  if (changed && screen === "operation") {
+    renderOperationScreen();
+  } else if (changed && screen === "start") {
     renderStartScreen();
   }
   flushPendingHighscores();
@@ -280,15 +285,45 @@ function animateTaskCard(kind: TaskCardAnimation): void {
   });
 }
 
-function renderStartScreen(profileMessage = ""): void {
+function renderOperationScreen(): void {
+  screen = "operation";
   student = loadResolvedStudentIdentity();
-  leaderboardClient = createLeaderboardClient();
-  const personalHighscore = loadPersonalHighscore(student.studentId);
+  const greetingName = getGreetingName(student.name);
+  document.title = "Einmaleins";
+
+  const tilesHtml = OPERATIONS.map((operation) => {
+    const meta = OPERATION_META[operation];
+    const best = loadPersonalHighscore(student.studentId, operation);
+    return `<button type="button" class="mode-card operation-card operation-card-${operation}" data-operation="${operation}" aria-label="${escapeHtml(meta.ariaLabel)}"><span class="operation-symbol" aria-hidden="true">${escapeHtml(meta.symbol)}</span><span class="operation-label">${escapeHtml(meta.label)}</span>${best ? `<span class="operation-best">Rekord: ${best.score}</span>` : ""}</button>`;
+  }).join("");
+
+  app.innerHTML = `<main class="app-shell start-screen operation-screen"><section class="welcome-card operation-welcome-card" aria-labelledby="operation-title"><p class="eyebrow">Rechenspiel</p><p class="student-greeting">Hallo, ${escapeHtml(greetingName)}!</p><h1 id="operation-title">Was möchtest du üben?</h1><p class="welcome-copy">Wähle eine Rechenart aus und starte deine Runde.</p><div class="operation-actions" aria-label="Rechenart wählen">${tilesHtml}</div></section></main>`;
+
+  document.querySelectorAll<HTMLButtonElement>("[data-operation]").forEach((button) =>
+    button.addEventListener("click", () => {
+      const rawOperation = button.dataset.operation;
+      if (!isOperation(rawOperation)) return;
+      selectedOperation = rawOperation;
+      renderStartScreen();
+    })
+  );
+}
+
+function renderStartScreen(profileMessage = ""): void {
+  screen = "start";
+  student = loadResolvedStudentIdentity();
+  const opMeta = OPERATION_META[selectedOperation];
+  document.title = opMeta.label;
+  const personalHighscore = loadPersonalHighscore(student.studentId, selectedOperation);
   const showManualProfile = student.source !== "jamf";
   const greetingName = getGreetingName(student.name);
   const durationLabel = formatDurationLabel(GAME_DURATION_MS);
 
-  app.innerHTML = `<main class="app-shell start-screen"><section class="welcome-card" aria-labelledby="welcome-title"><div class="brand-mark brand-mark-large" aria-hidden="true">·</div><p class="eyebrow">Einmaleins</p><p class="student-greeting">Hallo, ${escapeHtml(greetingName)}!</p><h1 id="welcome-title">Bereit für eine Runde?</h1><p class="welcome-copy">Löse so viele Aufgaben wie du kannst. Du hast dafür ${escapeHtml(durationLabel)} Zeit.</p>${personalHighscore ? `<div class="personal-best" aria-label="Persönlicher Highscore"><span>Dein persönlicher Highscore</span><strong>${personalHighscore.score} Punkte</strong></div>` : ""}${showManualProfile ? `<details class="profile-panel"><summary>Spielerprofil bearbeiten</summary><form id="profile-form" class="profile-form"><label><span>Name</span><input id="student-name" name="name" type="text" maxlength="30" autocomplete="name" value="${escapeHtml(student.name)}" required /></label><label><span>Klasse <small>(optional)</small></span><input id="student-class" name="className" type="text" maxlength="20" autocomplete="off" value="${escapeHtml(student.className ?? "")}" /></label><button type="submit" class="profile-save">Profil speichern</button><p id="profile-status" class="profile-status" aria-live="polite">${escapeHtml(profileMessage)}</p></form></details>` : `<p class="managed-profile-note">Name und Klassenangabe wurden von der Schulverwaltung übernommen.</p>`}<div class="mode-actions" aria-label="Übungsmodus wählen"><button type="button" class="mode-card mode-card-primary" data-mode="highscore"><span class="mode-title">Üben mit Highscore</span><span class="mode-copy">Spiele mit persönlicher Rekordauswertung und Highscore-Hinweis.</span></button><button type="button" class="mode-card" data-mode="free"><span class="mode-title">Üben ohne Highscore</span><span class="mode-copy">Spiele ohne Highscore-Fokus; dein persönlicher Rekord wird am Ende trotzdem geprüft.</span></button></div></section></main>`;
+  app.innerHTML = `<main class="app-shell start-screen" data-operation="${selectedOperation}"><section class="welcome-card" aria-labelledby="welcome-title"><button type="button" class="back-operation-button" id="back-to-operations">← Rechenart wechseln</button><div class="brand-mark brand-mark-large" aria-hidden="true">${escapeHtml(opMeta.symbol)}</div><p class="eyebrow">${escapeHtml(opMeta.label)}</p><p class="student-greeting">Hallo, ${escapeHtml(greetingName)}!</p><h1 id="welcome-title">Bereit für eine Runde?</h1><p class="welcome-copy">Löse so viele Aufgaben wie du kannst. Du hast dafür ${escapeHtml(durationLabel)} Zeit.</p>${personalHighscore ? `<div class="personal-best" aria-label="Persönlicher Highscore"><span>Dein persönlicher Highscore</span><strong>${personalHighscore.score} Punkte</strong></div>` : ""}${showManualProfile ? `<details class="profile-panel"><summary>Spielerprofil bearbeiten</summary><form id="profile-form" class="profile-form"><label><span>Name</span><input id="student-name" name="name" type="text" maxlength="30" autocomplete="name" value="${escapeHtml(student.name)}" required /></label><label><span>Klasse <small>(optional)</small></span><input id="student-class" name="className" type="text" maxlength="20" autocomplete="off" value="${escapeHtml(student.className ?? "")}" /></label><button type="submit" class="profile-save">Profil speichern</button><p id="profile-status" class="profile-status" aria-live="polite">${escapeHtml(profileMessage)}</p></form></details>` : `<p class="managed-profile-note">Name und Klassenangabe wurden von der Schulverwaltung übernommen.</p>`}<div class="mode-actions" aria-label="Übungsmodus wählen"><button type="button" class="mode-card mode-card-primary" data-mode="highscore"><span class="mode-title">Üben mit Highscore</span><span class="mode-copy">Spiele mit persönlicher Rekordauswertung und Highscore-Hinweis.</span></button><button type="button" class="mode-card" data-mode="free"><span class="mode-title">Üben ohne Highscore</span><span class="mode-copy">Spiele ohne Highscore-Fokus; dein persönlicher Rekord wird am Ende trotzdem geprüft.</span></button></div></section></main>`;
+
+  getRequiredElement<HTMLButtonElement>("#back-to-operations").addEventListener("click", () => {
+    renderOperationScreen();
+  });
 
   if (showManualProfile) {
     getRequiredElement<HTMLFormElement>("#profile-form").addEventListener("submit", (event) => {
@@ -321,8 +356,10 @@ function renderStartScreen(profileMessage = ""): void {
 }
 
 function renderGameScreen(): void {
+  const opMeta = OPERATION_META[selectedOperation];
+  document.title = opMeta.label;
   const initialTimeText = formatTime(GAME_DURATION_MS);
-  app.innerHTML = `<main class="app-shell game-screen"><header class="game-header" aria-label="Spielstatus"><div class="brand-block"><div class="brand-mark" aria-hidden="true">·</div><div><p class="eyebrow">Einmaleins</p><p class="round" id="round">Level 1</p></div></div><div class="header-stats"><div class="stat-card stat-score"><span class="stat-label">Punkte</span><strong id="score">0</strong></div><div class="stat-card stat-time"><span class="stat-label">Zeit</span><strong id="time">${initialTimeText}</strong></div></div></header><div class="progress-track" aria-label="Fortschritt"><div class="progress-bar" id="progress"></div></div><section class="game-content" aria-label="Aktuelle Aufgabe"><div class="task-card" id="task-card"><p class="task-caption" id="task-caption"><span id="round-caption"><span class="status-caption-label">Level</span><strong class="status-caption-value">1</strong></span><span id="task-number-caption"><span class="status-caption-label">Aufgabe</span><strong class="status-caption-value">1</strong></span></p><div class="task-equation" aria-live="polite" aria-label="Rechenaufgabe"><span id="factor-a">?</span><span class="operator" aria-hidden="true">·</span><span id="factor-b">?</span><span class="operator" aria-hidden="true">=</span><span class="answer-box" id="answer">?</span></div><div class="feedback-area" aria-live="polite" aria-atomic="true"><p id="feedback" class="feedback feedback-neutral">Gib deine Antwort ein.</p><p id="streak" class="streak" hidden>Serie ×1</p></div></div></section><p class="keyboard-hint">Tipp: Du kannst am PC auch die Zifferntasten 0–9 verwenden.</p><section class="keypad" aria-label="Zahlenfeld">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((digit) => `<button type="button" class="keypad-key" data-digit="${digit}">${digit}</button>`).join("")}<button type="button" class="keypad-key keypad-zero" data-digit="0">0</button></section></main>`;
+  app.innerHTML = `<main class="app-shell game-screen" data-operation="${selectedOperation}"><header class="game-header" aria-label="Spielstatus"><div class="brand-block"><div class="brand-mark" aria-hidden="true">${escapeHtml(opMeta.symbol)}</div><div><p class="eyebrow">${escapeHtml(opMeta.label)}</p><p class="round" id="round">Level 1</p></div></div><div class="header-stats"><div class="stat-card stat-score"><span class="stat-label">Punkte</span><strong id="score">0</strong></div><div class="stat-card stat-time"><span class="stat-label">Zeit</span><strong id="time">${initialTimeText}</strong></div></div></header><div class="progress-track" aria-label="Fortschritt"><div class="progress-bar" id="progress"></div></div><section class="game-content" aria-label="Aktuelle Aufgabe"><div class="task-card" id="task-card"><p class="task-caption" id="task-caption"><span id="round-caption"><span class="status-caption-label">Level</span><strong class="status-caption-value">1</strong></span><span id="task-number-caption"><span class="status-caption-label">Aufgabe</span><strong class="status-caption-value">1</strong></span></p><div class="task-equation" aria-live="polite" aria-label="Rechenaufgabe"><span id="factor-a">?</span><span class="operator" aria-hidden="true">${escapeHtml(opMeta.symbol)}</span><span id="factor-b">?</span><span class="operator" aria-hidden="true">=</span><span class="answer-box" id="answer">?</span></div><div class="feedback-area" aria-live="polite" aria-atomic="true"><p id="feedback" class="feedback feedback-neutral">Gib deine Antwort ein.</p><p id="streak" class="streak" hidden>Serie ×1</p></div></div></section><p class="keyboard-hint">Tipp: Du kannst am PC auch die Zifferntasten 0–9 verwenden.</p><section class="keypad" aria-label="Zahlenfeld">${[1, 2, 3, 4, 5, 6, 7, 8, 9].map((digit) => `<button type="button" class="keypad-key" data-digit="${digit}">${digit}</button>`).join("")}<button type="button" class="keypad-key keypad-zero" data-digit="0">0</button></section></main>`;
 
   document.querySelectorAll<HTMLButtonElement>("[data-digit]").forEach((button) => {
     button.addEventListener("pointerdown", (event) => {
@@ -476,14 +513,16 @@ function clearAnswerFeedbackTimer(): void {
 function renderResultScreen(): void {
   clearGameTimer();
   clearAnswerFeedbackTimer();
+  screen = "result";
   const game = controller.getState().game;
+  const opMeta = OPERATION_META[selectedOperation];
   const won = game.phase === "won";
   const durationLabel = formatDurationLabel(GAME_DURATION_MS);
   const headline = won ? "Geschafft!" : "Dein Ergebnis steht fest:";
   const message = won ? `Du hast alle Aufgaben vor Ablauf der ${durationLabel} gelöst.` : "";
   const highscoreMessage = resultEvaluation?.isNewPersonalBest
     ? "🏆 Neuer persönlicher Highscore!"
-    : `Persönlicher Rekord: ${resultEvaluation?.personalBest.score ?? loadPersonalHighscore(student.studentId)?.score ?? 0}`;
+    : `Persönlicher Rekord: ${resultEvaluation?.personalBest.score ?? loadPersonalHighscore(student.studentId, selectedOperation)?.score ?? 0}`;
   const greetingName = getGreetingName(student.name);
   const earnedStars = [
     resultEvaluation?.personalBest.stern1 === true,
@@ -491,11 +530,18 @@ function renderResultScreen(): void {
     resultEvaluation?.personalBest.stern3 === true
   ];
 
-  app.innerHTML = `<main class="app-shell result-screen"><section class="result-card" aria-labelledby="result-title"><div class="result-icon" aria-hidden="true">${won ? "✓" : "★"}</div><p class="eyebrow">Einmaleins</p><p class="result-greeting">Gut gespielt, ${escapeHtml(greetingName)}!</p><h1 id="result-title">${headline}</h1><p class="result-copy">${escapeHtml(message)}</p><div class="result-stars" aria-label="Freigeschaltete Sterne">${earnedStars.map((earned, index) => `<img src="./Stern${index + 1}.webp" alt="Stern ${index + 1} ${earned ? "freigeschaltet" : "noch nicht freigeschaltet"}" class="${earned ? "" : "is-muted"}" />`).join("")}</div><div class="result-stats" aria-label="Spielergebnis"><div class="result-stat"><span class="stat-label">Punkte</span><strong>${game.score}</strong></div><div class="result-stat"><span class="stat-label">Aufgaben</span><strong>${game.completedTasks} / ${TOTAL_TASKS}</strong></div><div class="result-stat"><span class="stat-label">Modus</span><strong>${practiceMode === "highscore" ? "Mit Highscore" : "Ohne Highscore"}</strong></div></div><div class="result-highscore" aria-live="polite">${highscoreMessage}</div><button type="button" class="result-button" id="again">Nochmal spielen</button></section></main>`;
+  app.innerHTML = `<main class="app-shell result-screen" data-operation="${selectedOperation}"><section class="result-card" aria-labelledby="result-title"><div class="result-icon" aria-hidden="true">${won ? "✓" : "★"}</div><p class="eyebrow">${escapeHtml(opMeta.label)}</p><p class="result-greeting">Gut gespielt, ${escapeHtml(greetingName)}!</p><h1 id="result-title">${headline}</h1><p class="result-copy">${escapeHtml(message)}</p><div class="result-stars" aria-label="Freigeschaltete Sterne">${earnedStars.map((earned, index) => `<img src="./Stern${index + 1}.webp" alt="Stern ${index + 1} ${earned ? "freigeschaltet" : "noch nicht freigeschaltet"}" class="${earned ? "" : "is-muted"}" />`).join("")}</div><div class="result-stats" aria-label="Spielergebnis"><div class="result-stat"><span class="stat-label">Punkte</span><strong>${game.score}</strong></div><div class="result-stat"><span class="stat-label">Aufgaben</span><strong>${game.completedTasks} / ${TOTAL_TASKS}</strong></div><div class="result-stat"><span class="stat-label">Modus</span><strong>${practiceMode === "highscore" ? "Mit Highscore" : "Ohne Highscore"}</strong></div></div><div class="result-highscore" aria-live="polite">${highscoreMessage}</div><div class="result-footer-actions"><button type="button" class="result-button" id="again">Nochmal spielen</button><button type="button" class="result-button result-button-secondary" id="change-operation">Rechenart wechseln</button></div></section></main>`;
 
   getRequiredElement<HTMLButtonElement>("#again").addEventListener("click", () => {
     clearWrongAnswerTimer();
     startGame();
+  });
+
+  getRequiredElement<HTMLButtonElement>("#change-operation").addEventListener("click", () => {
+    clearWrongAnswerTimer();
+    clearGameTimer();
+    clearAnswerFeedbackTimer();
+    renderOperationScreen();
   });
 }
 
@@ -503,9 +549,9 @@ function startGame(): void {
   clearGameTimer();
   clearAnswerFeedbackTimer();
   clearWrongAnswerTimer();
-  engine = new GameEngine();
+  engine = new GameEngine(Math.random, undefined, undefined, selectedOperation);
   controller = new GameController(engine);
-  controller.start();
+  controller.start(selectedOperation);
   screen = "game";
   answerPresentation = null;
   resultEvaluation = null;
@@ -517,18 +563,17 @@ function startGame(): void {
     if (controller.getState().game.phase !== "playing") {
       clearGameTimer();
       const game = controller.getState().game;
-      recordFrameUnlocks(student.studentId, game.errorRate, game.round);
+      recordFrameUnlocks(student.studentId, game.errorRate, game.round, selectedOperation);
       resultEvaluation = evaluateResult(student, game.score, {
         stern1: game.stern1,
         stern3: game.stern3
-      });
+      }, selectedOperation);
 
       const recordToSync = resultEvaluation.personalBest;
-      if (leaderboardClient) {
-        void leaderboardClient.submit(recordToSync, false).catch(() => {
-          queueHighscoreForSync(recordToSync);
-        });
-      }
+      const client = createLeaderboardClient(undefined, undefined, selectedOperation);
+      void client.submit(recordToSync, false).catch(() => {
+        queueHighscoreForSync(recordToSync, selectedOperation);
+      });
 
       renderResultScreen();
     }
@@ -625,7 +670,7 @@ async function bootstrapApp(): Promise<void> {
 
   initHighscoreFlow();
   refreshManagedStudentIdentity();
-  renderStartScreen();
+  renderOperationScreen();
   document.getElementById("startup-loading-screen")?.remove();
   // Auth & offene Syncs nicht-blockierend im Hintergrund vorwaermen (lazy chunk),
   // damit der Startscreen klein bleibt und der Highscore-Button am Spielende sofort reagiert.

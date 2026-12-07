@@ -1,6 +1,7 @@
 import { loadPersonalHighscore, loadStudentIdentity } from "./highscore";
 import { highestUnlockedFrame, type LeaderboardEntry } from "./frameUnlocks";
 import { createLeaderboardClient, getCachedLeaderboardEntries } from "./leaderboard";
+import { isOperation, OPERATION_META, type Operation } from "./tasks";
 
 const CLASS_MASCOT = (className: string | null): string =>
   /^(M(?:[1-9]|1[0-6]))$/i.test(className ?? "")
@@ -72,12 +73,13 @@ function setHighscoreMascotLayer(active: boolean): void {
   }
 }
 
-function renderOverlay(entries: LeaderboardEntry[], currentStudentId: string): void {
+function renderOverlay(entries: LeaderboardEntry[], currentStudentId: string, operation: Operation): void {
   document.querySelector<HTMLElement>(".school-highscore-overlay")?.remove();
 
   const overlay = document.createElement("section");
   overlay.className = "school-highscore-overlay";
-  overlay.setAttribute("aria-label", "Schulweite Highscoreliste");
+  overlay.dataset.operation = operation;
+  overlay.setAttribute("aria-label", `Schulweite Highscoreliste – ${OPERATION_META[operation].label}`);
 
   const rows = entries.map((entry) => {
     // Exakte Identifikation ueber studentId statt Vorname (verhindert falsche "Du"-Markierung bei Namensgleichheit).
@@ -280,7 +282,7 @@ function renderOverlay(entries: LeaderboardEntry[], currentStudentId: string): v
     </style>
     <button type="button" class="school-highscore-close" aria-label="Highscoreliste verlassen">×</button>
     <div class="highscore-list-scroll" role="list" aria-label="Rangliste">${rows || "<p style=\"padding:24px;text-align:center\">Noch keine Einträge vorhanden.</p>"}</div>
-    <p class="school-highscore-status">Zum Ergebnis zurück mit „×“.</p>
+    <p class="school-highscore-status">${escapeHtml(OPERATION_META[operation].label)} · Zum Ergebnis zurück mit „×“.</p>
   `;
 
   document.body.appendChild(overlay);
@@ -337,13 +339,18 @@ function triggerHighscoreSubmitErrorShake(action: HTMLDivElement): void {
   });
 }
 
-async function submitPersonalHighscore(button: HTMLButtonElement, status: HTMLElement, action: HTMLDivElement): Promise<void> {
+async function submitPersonalHighscore(
+  button: HTMLButtonElement,
+  status: HTMLElement,
+  action: HTMLDivElement,
+  operation: Operation
+): Promise<void> {
   button.disabled = true;
   status.textContent = "Dein persönlicher Rekord wird eingetragen …";
 
   const student = loadStudentIdentity();
-  const personalBest = loadPersonalHighscore(student.studentId);
-  const client = createLeaderboardClient();
+  const personalBest = loadPersonalHighscore(student.studentId, operation);
+  const client = createLeaderboardClient(undefined, undefined, operation);
   if (!client) {
     status.textContent = "Die schulweite Highscoreliste ist momentan nicht erreichbar.";
     triggerHighscoreSubmitErrorShake(action);
@@ -352,9 +359,9 @@ async function submitPersonalHighscore(button: HTMLButtonElement, status: HTMLEl
   }
 
   let openedFromCache = false;
-  const cachedEntries = getCachedLeaderboardEntries();
+  const cachedEntries = getCachedLeaderboardEntries(operation);
   if (cachedEntries && cachedEntries.length > 0) {
-    renderOverlay(cachedEntries, student.studentId);
+    renderOverlay(cachedEntries, student.studentId, operation);
     const overlayStatus = document.querySelector<HTMLElement>(".school-highscore-overlay .school-highscore-status");
     if (overlayStatus && personalBest) {
       overlayStatus.textContent = "Dein persönlicher Rekord wird eingetragen …";
@@ -368,7 +375,7 @@ async function submitPersonalHighscore(button: HTMLButtonElement, status: HTMLEl
     }
     const entries = await client.top(false);
     if (!openedFromCache || document.querySelector<HTMLElement>(".school-highscore-overlay")) {
-      renderOverlay(entries, student.studentId);
+      renderOverlay(entries, student.studentId, operation);
     }
     status.textContent = "Highscoreliste geladen. Zum Ergebnis zurück mit „×“.";
   } catch (error) {
@@ -391,6 +398,9 @@ function installOnResult(result: HTMLElement): void {
   const card = result.querySelector<HTMLElement>(".result-card");
   if (!card || card.querySelector(".result-highscore-action")) return;
 
+  const rawOperation = result.dataset.operation;
+  const operation: Operation = isOperation(rawOperation) ? rawOperation : "multiply";
+
   result.querySelector<HTMLElement>(".school-entry")?.remove();
 
   const action = document.createElement("div");
@@ -407,7 +417,7 @@ function installOnResult(result: HTMLElement): void {
   if (!button) return;
   button.addEventListener("click", () => {
     const status = action.querySelector<HTMLElement>(".result-highscore-status");
-    if (status) void submitPersonalHighscore(button, status, action);
+    if (status) void submitPersonalHighscore(button, status, action, operation);
   });
 
   const personalBest = card.querySelector<HTMLElement>(".result-highscore");

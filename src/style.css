@@ -30,6 +30,17 @@ button, input { font: inherit; }
 .mode-card:active, .result-button:active, .profile-save:active { transform: translateY(2px) scale(0.995); }
 .mode-card-primary { border-color: rgb(23 32 51 / 18%); background: #172033; color: #ffffff; }
 .mode-card-primary .mode-copy { color: rgb(255 255 255 / 72%); }
+.operation-actions { margin-top: 28px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.operation-card { min-height: 120px; align-items: center; text-align: center; gap: 6px; }
+.operation-symbol { font-size: clamp(2rem, 4.5vw, 3rem); font-weight: 900; line-height: 1; }
+.operation-label { font-size: clamp(1.2rem, 2.4vw, 1.55rem); font-weight: 850; line-height: 1.1; }
+.operation-best { font-size: 0.85rem; font-weight: 700; opacity: 0.85; }
+.back-operation-button { display: inline-flex; align-items: center; gap: 6px; margin: 0 auto 14px; padding: 7px 14px; border: 1px solid rgb(23 32 51 / 12%); border-radius: 999px; background: rgb(255 255 255 / 85%); color: #4d586b; font-size: 0.88rem; font-weight: 750; cursor: pointer; touch-action: manipulation; }
+.back-operation-button:hover { border-color: rgb(23 32 51 / 24%); color: #172033; }
+.back-operation-button:focus-visible { outline: 3px solid rgb(23 32 51 / 28%); outline-offset: 3px; }
+.result-footer-actions { margin-top: 16px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.result-button-secondary { background: #ffffff; color: #172033; border: 1px solid rgb(23 32 51 / 14%); }
+.result-button-secondary:hover { background: #f3f6fb; }
 .mode-title { font-size: 1.9rem; font-weight: 800; line-height: 1.05; text-wrap: balance; }
 .mode-copy { display: none; color: #7a8495; font-size: 0.88rem; line-height: 1.4; }
 .mode-card { animation: mode-card-bounce 1.8s ease-in-out infinite; }
@@ -79,6 +90,9 @@ button, input { font: inherit; }
   .welcome-card h1, .result-card h1 { font-size: 2rem; }
   .welcome-copy, .result-copy { font-size: 0.96rem; }
   .mode-title { font-size: clamp(2rem, 8vw, 2.5rem); max-width: 12ch; }
+  .operation-actions { gap: 10px; }
+  .operation-card { min-height: 104px; padding: 14px 10px; }
+  .result-footer-actions { grid-template-columns: 1fr; }
   .game-header { align-items: flex-start; }
   .brand-mark { width: 38px; height: 38px; border-radius: 11px; font-size: 1.4rem; }
   .eyebrow { font-size: 0.95rem; }

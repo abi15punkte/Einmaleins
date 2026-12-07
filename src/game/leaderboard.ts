@@ -1,5 +1,6 @@
 import { getPersonalBackgroundAsset, loadCompletedGames, loadPersonalHighscore, loadStudentIdentity, unlockSecondStar, type HighscoreRecord } from "./highscore";
 import { highestUnlockedFrame, loadFrameUnlocks, mergeFrameUnlocks, type FrameUnlocks } from "./frameUnlocks";
+import { isOperation, type Operation } from "./tasks";
 
 type HighscoreRecordWithStars = HighscoreRecord & {
   stern1?: boolean;
@@ -13,13 +14,14 @@ type FirestoreSdk = typeof import("firebase/firestore") & {
 };
 
 let firestoreSdkPromise: Promise<FirestoreSdk> | null = null;
-let latestLeaderboardEntries: LeaderboardEntry[] | null = null;
-let latestAllLeaderboardEntries: LeaderboardEntry[] | null = null;
+const latestLeaderboardEntries = new Map<Operation, LeaderboardEntry[]>();
+const latestAllLeaderboardEntries = new Map<Operation, LeaderboardEntry[]>();
 let leaderboardPortraitObserver: MutationObserver | null = null;
 let secondStarChallengeLoadedForGame = false;
 let secondStarChallengeLoading = false;
 let secondStarTargetScore: number | null = null;
-let lastSuccessfulLeaderboardSubmitKey: string | null = null;
+let secondStarChallengeOperation: Operation | null = null;
+const lastSuccessfulLeaderboardSubmitKey = new Map<Operation, string>();
 
 async function loadFirestoreSdk(): Promise<FirestoreSdk> {
   if (!firestoreSdkPromise) {
@@ -64,17 +66,15 @@ export interface LeaderboardConfig {
   endpoint: string | null;
 }
 
-const ALLOWED_HIGHSCORE_COLLECTIONS = new Set(["highscores", "highscores_dev"]);
-
-function resolveHighscoreCollection(): string {
+export function resolveHighscoreCollection(operation: Operation = "multiply"): string {
   const configured =
     typeof import.meta !== "undefined" && typeof import.meta.env?.VITE_HIGHSCORE_COLLECTION === "string"
       ? import.meta.env.VITE_HIGHSCORE_COLLECTION.trim()
       : "";
-  return ALLOWED_HIGHSCORE_COLLECTIONS.has(configured) ? configured : "highscores";
+  const isDev = configured === "highscores_dev";
+  const base = operation === "multiply" ? "highscores" : `highscores_${operation}`;
+  return isDev ? `${base}_dev` : base;
 }
-
-const HIGHSCORE_COLLECTION = resolveHighscoreCollection();
 const PRIVATE_DOCUMENT_SUFFIX = "__private";
 const PUBLIC_DOCUMENT_SUFFIX = "__public";
 const PUBLIC_LEADERBOARD_LIMIT = 100;
@@ -215,6 +215,11 @@ function frameForEntry(entry: Pick<LeaderboardEntry, "rahmenB" | "rahmenS" | "ra
   return null;
 }
 
+function readElementOperation(element: Element | null): Operation {
+  const raw = element?.getAttribute("data-operation");
+  return isOperation(raw) ? raw : "multiply";
+}
+
 function leaderboardSubmitKey(
   record: HighscoreRecord,
   completedGames: number,
@@ -242,35 +247,42 @@ function hasAlreadySubmitted(
   record: HighscoreRecord,
   completedGames: number,
   publicly: boolean,
-  frameUnlocks: FrameUnlocks = loadFrameUnlocks(record.studentId)
+  frameUnlocks: FrameUnlocks = loadFrameUnlocks(record.studentId),
+  operation: Operation = "multiply"
 ): boolean {
-  return lastSuccessfulLeaderboardSubmitKey === leaderboardSubmitKey(record, completedGames, publicly, frameUnlocks);
+  return lastSuccessfulLeaderboardSubmitKey.get(operation) === leaderboardSubmitKey(record, completedGames, publicly, frameUnlocks);
 }
 
 function markLeaderboardSubmitted(
   record: HighscoreRecord,
   completedGames: number,
   publicly: boolean,
-  frameUnlocks: FrameUnlocks = loadFrameUnlocks(record.studentId)
+  frameUnlocks: FrameUnlocks = loadFrameUnlocks(record.studentId),
+  operation: Operation = "multiply"
 ): void {
-  lastSuccessfulLeaderboardSubmitKey = leaderboardSubmitKey(record, completedGames, publicly, frameUnlocks);
+  lastSuccessfulLeaderboardSubmitKey.set(operation, leaderboardSubmitKey(record, completedGames, publicly, frameUnlocks));
 }
 
-function invalidateLeaderboardCaches(): void {
-  latestLeaderboardEntries = null;
-  latestAllLeaderboardEntries = null;
+function invalidateLeaderboardCaches(operation: Operation): void {
+  latestLeaderboardEntries.delete(operation);
+  latestAllLeaderboardEntries.delete(operation);
 }
 
-export function getCachedLeaderboardEntries(): LeaderboardEntry[] | null {
-  return latestLeaderboardEntries;
+export function getCachedLeaderboardEntries(operation: Operation = "multiply"): LeaderboardEntry[] | null {
+  return latestLeaderboardEntries.get(operation) ?? null;
 }
 
 function applyLeaderboardPortraits(): void {
-  if (typeof document === "undefined" || !latestLeaderboardEntries) return;
+  if (typeof document === "undefined") return;
 
-  const rows = Array.from(document.querySelectorAll<HTMLElement>(".school-highscore-overlay .school-highscore-row"));
+  const overlay = document.querySelector<HTMLElement>(".school-highscore-overlay");
+  if (!overlay) return;
+  const cached = latestLeaderboardEntries.get(readElementOperation(overlay));
+  if (!cached) return;
+
+  const rows = Array.from(overlay.querySelectorAll<HTMLElement>(".school-highscore-row"));
   rows.forEach((row, index) => {
-    const entry = latestLeaderboardEntries?.[index];
+    const entry = cached[index];
     if (!entry) return;
 
     const mascot = row.querySelector<HTMLElement>(".school-highscore-mascot");
@@ -306,8 +318,17 @@ function installLeaderboardPortraitObserver(): void {
 async function checkSecondStarChallenge(): Promise<void> {
   if (typeof document === "undefined") return;
 
-  const timeElement = document.querySelector<HTMLElement>(".game-screen #time");
-  if (!timeElement) return;
+  const gameScreen = document.querySelector<HTMLElement>(".game-screen");
+  const timeElement = gameScreen?.querySelector<HTMLElement>("#time");
+  if (!gameScreen || !timeElement) return;
+
+  const operation = readElementOperation(gameScreen);
+  if (secondStarChallengeOperation !== operation) {
+    secondStarChallengeOperation = operation;
+    secondStarChallengeLoadedForGame = false;
+    secondStarChallengeLoading = false;
+    secondStarTargetScore = null;
+  }
 
   const match = timeElement.textContent?.trim().match(/^(\d+):(\d{2})$/);
   if (!match) return;
@@ -317,17 +338,17 @@ async function checkSecondStarChallenge(): Promise<void> {
     secondStarChallengeLoadedForGame = false;
     secondStarChallengeLoading = false;
     secondStarTargetScore = null;
-    latestLeaderboardEntries = null;
+    latestLeaderboardEntries.delete(operation);
     return;
   }
 
   const student = loadStudentIdentity();
-  const personalBest = loadPersonalHighscore(student.studentId);
+  const personalBest = loadPersonalHighscore(student.studentId, operation);
 
   if (!secondStarChallengeLoadedForGame && !secondStarChallengeLoading) {
     secondStarChallengeLoading = true;
     try {
-      const entries = await createLeaderboardClient().top(false);
+      const entries = await createLeaderboardClient(loadLeaderboardConfig(), fetch, operation).top(false);
       secondStarTargetScore = personalBest?.stern2 === true ? null : entries[2]?.score ?? null;
       secondStarChallengeLoadedForGame = true;
     } catch (error) {
@@ -339,7 +360,7 @@ async function checkSecondStarChallenge(): Promise<void> {
 
   if (personalBest?.stern2 === true) return;
 
-  const scoreElement = document.querySelector<HTMLElement>(".game-screen #score");
+  const scoreElement = gameScreen.querySelector<HTMLElement>("#score");
   if (!scoreElement) return;
 
   const currentScore = Number.parseInt(scoreElement.textContent?.trim() ?? "0", 10);
@@ -350,7 +371,7 @@ async function checkSecondStarChallenge(): Promise<void> {
     && secondStarTargetScore !== null
     && currentScore > secondStarTargetScore
   ) {
-    unlockSecondStar(student.studentId);
+    unlockSecondStar(student.studentId, operation);
     secondStarTargetScore = null;
   }
 }
@@ -384,13 +405,15 @@ export function loadLeaderboardConfig(): LeaderboardConfig {
 
 export function createLeaderboardClient(
   config: LeaderboardConfig = loadLeaderboardConfig(),
-  fetcher: typeof fetch = fetch
+  fetcher: typeof fetch = fetch,
+  operation: Operation = "multiply"
 ): LeaderboardClient {
   const endpoint = config.endpoint?.trim().replace(/\/$/, "") ?? "";
-  return endpoint ? createLegacyHttpClient(endpoint, fetcher) : createFirestoreClient();
+  return endpoint ? createLegacyHttpClient(endpoint, fetcher, operation) : createFirestoreClient(operation);
 }
 
-function createFirestoreClient(): LeaderboardClient {
+function createFirestoreClient(operation: Operation): LeaderboardClient {
+  const collectionName = resolveHighscoreCollection(operation);
   return {
     async submit(record, publicly = false) {
       if (!Number.isInteger(record.score) || record.score < 0) {
@@ -414,13 +437,13 @@ function createFirestoreClient(): LeaderboardClient {
       if (Number.isNaN(achievedTimestamp.getTime())) throw new Error("Leaderboard timestamp is invalid.");
 
       const timestamp = publicly ? new Date() : achievedTimestamp;
-      const completedGames = Math.min(MAX_COMPLETED_GAMES, Math.max(0, Math.floor(loadCompletedGames(studentId))));
-      const localFrameUnlocks = loadFrameUnlocks(studentId);
-      if (!publicly && hasAlreadySubmitted(record, completedGames, publicly, localFrameUnlocks)) return;
+      const completedGames = Math.min(MAX_COMPLETED_GAMES, Math.max(0, Math.floor(loadCompletedGames(studentId, operation))));
+      const localFrameUnlocks = loadFrameUnlocks(studentId, operation);
+      if (!publicly && hasAlreadySubmitted(record, completedGames, publicly, localFrameUnlocks, operation)) return;
 
       const { doc, getDoc, setDoc, Timestamp, db, ensureFirebaseAuth } = await loadFirestoreSdk();
       const user = await ensureFirebaseAuth();
-      const studentDoc = doc(db, HIGHSCORE_COLLECTION, leaderboardDocumentId(studentId, publicly));
+      const studentDoc = doc(db, collectionName, leaderboardDocumentId(studentId, publicly));
 
       const existingSnapshot = await getDoc(studentDoc);
       const existingData = existingSnapshot.exists()
@@ -441,7 +464,7 @@ function createFirestoreClient(): LeaderboardClient {
         rahmenB: existingData?.RahmenB === true || localFrameUnlocks.rahmenB,
         rahmenS: existingData?.RahmenS === true || localFrameUnlocks.rahmenS,
         rahmenG: existingData?.RahmenG === true || localFrameUnlocks.rahmenG
-      });
+      }, operation);
 
       const mergedScore = Math.min(MAX_SCORE, Math.max(remoteScore, record.score));
       const mergedCompletedGames = Math.min(MAX_COMPLETED_GAMES, Math.max(remoteCompletedGames, completedGames));
@@ -466,12 +489,14 @@ function createFirestoreClient(): LeaderboardClient {
         timestamp: Timestamp.fromDate(timestamp)
       });
 
-      markLeaderboardSubmitted(record, completedGames, publicly, mergedFrameUnlocks);
-      invalidateLeaderboardCaches();
+      markLeaderboardSubmitted(record, completedGames, publicly, mergedFrameUnlocks, operation);
+      invalidateLeaderboardCaches(operation);
     },
 
     async top(useCache = true, publishedOnly = true) {
-      const cachedEntries = publishedOnly ? latestLeaderboardEntries : latestAllLeaderboardEntries;
+      const cachedEntries = publishedOnly
+        ? latestLeaderboardEntries.get(operation)
+        : latestAllLeaderboardEntries.get(operation);
       if (useCache && cachedEntries) {
         return cachedEntries;
       }
@@ -481,13 +506,13 @@ function createFirestoreClient(): LeaderboardClient {
 
       const leaderboardQuery = publishedOnly
         ? query(
-            collection(db, HIGHSCORE_COLLECTION),
+            collection(db, collectionName),
             where("öffentlich", "==", true),
             orderBy("punkte", "desc"),
             limit(PUBLIC_LEADERBOARD_LIMIT)
           )
         : query(
-            collection(db, HIGHSCORE_COLLECTION),
+            collection(db, collectionName),
             orderBy("punkte", "desc"),
             limit(TEACHER_LEADERBOARD_LIMIT)
           );
@@ -516,16 +541,16 @@ function createFirestoreClient(): LeaderboardClient {
           rahmenB: ownEntry.rahmenB,
           rahmenS: ownEntry.rahmenS,
           rahmenG: ownEntry.rahmenG
-        });
+        }, operation);
         ownEntry.rahmenB = mergedLocal.rahmenB;
         ownEntry.rahmenS = mergedLocal.rahmenS;
         ownEntry.rahmenG = mergedLocal.rahmenG;
       }
 
       if (publishedOnly) {
-        latestLeaderboardEntries = entries;
+        latestLeaderboardEntries.set(operation, entries);
       } else {
-        latestAllLeaderboardEntries = entries;
+        latestAllLeaderboardEntries.set(operation, entries);
       }
       installLeaderboardPortraitObserver();
       applyLeaderboardPortraits();
@@ -534,14 +559,15 @@ function createFirestoreClient(): LeaderboardClient {
   };
 }
 
-function createLegacyHttpClient(endpoint: string, fetcher: typeof fetch): LeaderboardClient {
+function createLegacyHttpClient(endpoint: string, fetcher: typeof fetch, operation: Operation): LeaderboardClient {
+  const querySuffix = operation === "multiply" ? "" : `?operation=${encodeURIComponent(operation)}`;
   return {
     async submit(record, publicly = false) {
-      const completedGames = loadCompletedGames(record.studentId);
-      const frameUnlocks = loadFrameUnlocks(record.studentId);
-      if (!publicly && hasAlreadySubmitted(record, completedGames, publicly, frameUnlocks)) return;
+      const completedGames = loadCompletedGames(record.studentId, operation);
+      const frameUnlocks = loadFrameUnlocks(record.studentId, operation);
+      if (!publicly && hasAlreadySubmitted(record, completedGames, publicly, frameUnlocks, operation)) return;
 
-      const response = await fetcher(`${endpoint}/scores`, {
+      const response = await fetcher(`${endpoint}/scores${querySuffix}`, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -555,17 +581,19 @@ function createLegacyHttpClient(endpoint: string, fetcher: typeof fetch): Leader
         })
       });
       if (!response.ok) throw new Error(`Leaderboard submit failed: ${response.status}`);
-      markLeaderboardSubmitted(record, completedGames, publicly, frameUnlocks);
-      invalidateLeaderboardCaches();
+      markLeaderboardSubmitted(record, completedGames, publicly, frameUnlocks, operation);
+      invalidateLeaderboardCaches(operation);
     },
 
     async top(useCache = true, publishedOnly = true) {
-      const cachedEntries = publishedOnly ? latestLeaderboardEntries : latestAllLeaderboardEntries;
+      const cachedEntries = publishedOnly
+        ? latestLeaderboardEntries.get(operation)
+        : latestAllLeaderboardEntries.get(operation);
       if (useCache && cachedEntries) {
         return cachedEntries;
       }
 
-      const response = await fetcher(`${endpoint}/scores`, {
+      const response = await fetcher(`${endpoint}/scores${querySuffix}`, {
         method: "GET",
         headers: { accept: "application/json" }
       });
@@ -584,9 +612,9 @@ function createLegacyHttpClient(endpoint: string, fetcher: typeof fetch): Leader
           rank: index + 1
         }));
       if (publishedOnly) {
-        latestLeaderboardEntries = entries;
+        latestLeaderboardEntries.set(operation, entries);
       } else {
-        latestAllLeaderboardEntries = entries;
+        latestAllLeaderboardEntries.set(operation, entries);
       }
       installLeaderboardPortraitObserver();
       applyLeaderboardPortraits();

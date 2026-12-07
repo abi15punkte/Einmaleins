@@ -183,6 +183,83 @@ body {
     gap: 1.2vw !important;
   }
 
+  .operation-welcome-card {
+    padding: 3.8vh 4.5vw !important;
+  }
+
+  .operation-actions {
+    margin-top: 2.6vh !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 1.4vw !important;
+  }
+
+  .operation-card {
+    min-height: 16vh !important;
+    padding: 2vh 1.5vw !important;
+    border-radius: 1.3vw !important;
+    color: #ffffff !important;
+    text-shadow: 0 2px 5px rgb(23 52 95 / 14%) !important;
+  }
+
+  .mode-card.operation-card-multiply {
+    border-color: rgb(82 175 231 / 48%) !important;
+    background: linear-gradient(145deg, #68c9f4, #52afe7) !important;
+    box-shadow: 0 11px 24px rgb(51 93 145 / 17%) !important;
+  }
+
+  .mode-card.operation-card-add {
+    border-color: rgb(105 203 108 / 48%) !important;
+    background: linear-gradient(145deg, #95df84, #69cb6c) !important;
+    box-shadow: 0 11px 24px rgb(51 93 145 / 17%) !important;
+  }
+
+  .mode-card.operation-card-subtract {
+    border-color: rgb(238 115 127 / 48%) !important;
+    background: linear-gradient(145deg, #fa969e, #ee737f) !important;
+    box-shadow: 0 11px 24px rgb(51 93 145 / 17%) !important;
+  }
+
+  .mode-card.operation-card-divide {
+    border-color: rgb(152 119 230 / 48%) !important;
+    background: linear-gradient(145deg, #b79af3, #9877e6) !important;
+    box-shadow: 0 11px 24px rgb(51 93 145 / 17%) !important;
+  }
+
+  .operation-card:hover {
+    filter: brightness(1.04) saturate(1.04);
+  }
+
+  .operation-symbol {
+    font-size: 5vh !important;
+    line-height: 0.95 !important;
+    font-weight: 900 !important;
+    color: #ffffff !important;
+  }
+
+  .operation-label {
+    font-size: 2.7vh !important;
+    line-height: 1.05 !important;
+    font-weight: 900 !important;
+    color: #ffffff !important;
+  }
+
+  .operation-best {
+    font-size: 1.55vh !important;
+    font-weight: 800 !important;
+    color: rgb(255 255 255 / 92%) !important;
+  }
+
+  .back-operation-button {
+    margin: 0 auto 1.4vh !important;
+    padding: 0.8vh 1.4vw !important;
+    border: 1px solid rgb(82 175 231 / 32%) !important;
+    background: rgb(255 255 255 / 86%) !important;
+    color: var(--space-text) !important;
+    font-size: 1.75vh !important;
+    font-weight: 850 !important;
+  }
+
   .mode-card {
     min-height: 16vh !important;
     padding: 2vh 1.5vw !important;
@@ -314,7 +391,16 @@ body {
     font-size: 1.7vh !important;
   }
 
+  .result-footer-actions {
+    width: 100% !important;
+    margin-top: 1.6vh !important;
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    gap: 1.2vw !important;
+  }
+
   .result-card > #again,
+  .result-card .result-footer-actions #change-operation,
   .result-card > #close-app {
     width: 100% !important;
     margin-top: 1.6vh !important;
@@ -324,7 +410,13 @@ body {
     box-shadow: 0 9px 20px rgb(51 93 145 / 9%) !important;
   }
 
+  .result-card .result-footer-actions #again,
+  .result-card .result-footer-actions #change-operation {
+    margin-top: 0 !important;
+  }
+
   .result-card > #again:hover,
+  .result-card .result-footer-actions #change-operation:hover,
   .result-card > #close-app:hover {
     border-color: rgb(82 175 231 / 48%) !important;
     box-shadow: 0 12px 26px rgb(51 93 145 / 13%) !important;
@@ -395,5 +487,6 @@ body {
   }
 
   .mode-card { min-height: 14vh !important; }
+  .operation-card { min-height: 13.5vh !important; padding: 1.4vh 1.2vw !important; }
   .result-stats { margin: 2vh 0 !important; }
 }

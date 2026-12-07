@@ -3,7 +3,7 @@ import {
   createRoundThree
 } from "./rounds";
 import { pointsForCorrectAnswer } from "./scoring";
-import { multiply, type Task } from "./tasks";
+import { evaluateTask, type Operation, type Task } from "./tasks";
 import type { RandomSource } from "./shuffle";
 
 const DEFAULT_GAME_DURATION_MS = 10 * 60 * 1000;
@@ -35,6 +35,7 @@ export interface Clock { now(): number; }
 
 export interface GameState {
   phase: GamePhase;
+  operation: Operation;
   round: RoundNumber;
   poolIndex: number;
   remainingTasks: Task[];
@@ -65,9 +66,10 @@ function calculateErrorRate(errorCount: number, answeredQuestions: number): numb
   return answeredQuestions > 0 ? errorCount / answeredQuestions : null;
 }
 
-function initialState(): GameState {
+function initialState(operation: Operation = "multiply"): GameState {
   return {
     phase: "ready",
+    operation,
     round: 1,
     poolIndex: 0,
     remainingTasks: [],
@@ -86,15 +88,25 @@ function initialState(): GameState {
 }
 
 export class GameEngine {
-  private state: GameState = initialState();
+  private state: GameState;
+  private operation: Operation;
   private readonly random: RandomSource;
   private readonly clock: Clock;
   private readonly onRoundComplete: RoundCompletionHandler | undefined;
   private startedAt: number | null = null;
   private taskStartedAt: number | null = null;
 
-  constructor(random: RandomSource = Math.random, clock: Clock = systemClock, onRoundComplete?: RoundCompletionHandler) {
-    this.random = random; this.clock = clock; this.onRoundComplete = onRoundComplete;
+  constructor(
+    random: RandomSource = Math.random,
+    clock: Clock = systemClock,
+    onRoundComplete?: RoundCompletionHandler,
+    operation: Operation = "multiply"
+  ) {
+    this.random = random;
+    this.clock = clock;
+    this.onRoundComplete = onRoundComplete;
+    this.operation = operation;
+    this.state = initialState(operation);
   }
 
   getState(): GameState {
@@ -107,10 +119,13 @@ export class GameEngine {
     };
   }
 
-  start(): GameState {
+  start(operation?: Operation): GameState {
     if (this.state.phase !== "ready") throw new Error("The game has already started.");
+    if (operation !== undefined) {
+      this.operation = operation;
+    }
     this.startedAt = this.clock.now();
-    this.state = { ...initialState(), phase: "playing" };
+    this.state = { ...initialState(this.operation), phase: "playing" };
     this.loadPool(1, 0);
     return this.getState();
   }
@@ -122,7 +137,7 @@ export class GameEngine {
     if (!Number.isInteger(answer) || answer < 0 || answer > 99) throw new Error("Answer must be an integer between 0 and 99.");
 
     const task = this.state.currentTask;
-    const expectedAnswer = multiply(task);
+    const expectedAnswer = evaluateTask(task, this.operation);
     if (answer !== expectedAnswer) {
       this.state = {
         ...this.state,
@@ -186,7 +201,9 @@ export class GameEngine {
   }
 
   private loadPool(round: RoundNumber, poolIndex: number): void {
-    const tasks: Task[] = round === 1 || round === 2 ? createPool(round, poolIndex, this.random) : createRoundThree(this.random);
+    const tasks: Task[] = round === 1 || round === 2
+      ? createPool(round, poolIndex, this.random, this.operation)
+      : createRoundThree(this.random, this.operation);
     this.state = { ...this.state, round, poolIndex, remainingTasks: [...tasks], currentTask: tasks[0] ?? null, taskElapsedMs: 0 };
     this.taskStartedAt = this.state.currentTask === null ? null : this.clock.now();
   }

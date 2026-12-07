@@ -8,7 +8,7 @@ import {
   type AnswerResult,
   type GameState
 } from "./engine";
-import type { Task } from "./tasks";
+import { evaluateTask, type Operation, type Task } from "./tasks";
 
 export type DigitOutcomeKind = "partial-correct" | "correct" | "wrong";
 
@@ -36,8 +36,12 @@ export class GameController {
     this.engine = engine;
   }
 
-  start(): GameControllerState {
-    this.engine.start();
+  start(operation?: Operation): GameControllerState {
+    if (operation !== undefined) {
+      this.engine.start(operation);
+    } else {
+      this.engine.start();
+    }
     this.input = createAnswerInput();
     this.lastAnswer = null;
     this.lastDigitOutcome = null;
@@ -49,10 +53,12 @@ export class GameController {
     if (game.currentTask === null) return this.getState();
 
     const task = game.currentTask;
-    const result = pressDigit(task, this.input, digit);
+    const operation = game.operation;
+    const result = pressDigit(task, this.input, digit, operation);
     this.input = result.state;
 
-    const expectedText = String(task[0] * task[1]);
+    const expected = evaluateTask(task, operation);
+    const expectedText = String(expected);
     const entered = result.state.entered;
     const kind: DigitOutcomeKind = entered === expectedText
       ? "correct"
@@ -63,7 +69,7 @@ export class GameController {
     this.lastDigitOutcome = {
       task,
       entered,
-      expectedAnswer: task[0] * task[1],
+      expectedAnswer: expected,
       kind
     };
 

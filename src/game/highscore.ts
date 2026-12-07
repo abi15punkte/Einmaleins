@@ -1,3 +1,5 @@
+import type { Operation } from "./tasks";
+
 export type IdentitySource = "jamf" | "manual" | "local";
 
 export interface StudentIdentity {
@@ -73,6 +75,10 @@ function getStorage(): StorageLike {
   return memoryStorageAdapter;
 }
 
+function operationStorageKey(baseKey: string, operation: Operation = "multiply"): string {
+  return operation === "multiply" ? baseKey : `${baseKey}.${operation}`;
+}
+
 function readJson<T>(key: string): T | null {
   try {
     const raw = getStorage().getItem(key);
@@ -101,8 +107,12 @@ export function getPersonalBackgroundAsset(completedGames: number): string | nul
   return threshold?.asset ?? null;
 }
 
-export function loadCompletedGames(studentId = loadStudentIdentity().studentId): number {
-  const record = readJson<CompletedGamesRecord>(COMPLETED_GAMES_KEY);
+export function loadCompletedGames(
+  studentId = loadStudentIdentity().studentId,
+  operation: Operation = "multiply"
+): number {
+  const key = operationStorageKey(COMPLETED_GAMES_KEY, operation);
+  const record = readJson<CompletedGamesRecord>(key);
 
   if (!record || record.studentId !== studentId) {
     return 0;
@@ -113,19 +123,23 @@ export function loadCompletedGames(studentId = loadStudentIdentity().studentId):
     : 0;
 
   if (completedGames !== record.completedGames) {
-    writeJson(COMPLETED_GAMES_KEY, { studentId, completedGames });
+    writeJson(key, { studentId, completedGames });
   }
 
   return completedGames;
 }
 
-export function recordCompletedGame(studentId: string, score: number): number {
-  const previousCompletedGames = loadCompletedGames(studentId);
+export function recordCompletedGame(
+  studentId: string,
+  score: number,
+  operation: Operation = "multiply"
+): number {
+  const previousCompletedGames = loadCompletedGames(studentId, operation);
   const completedGames = score >= 10000
     ? Math.max(previousCompletedGames + 1, 10000)
     : previousCompletedGames + 1;
 
-  writeJson<CompletedGamesRecord>(COMPLETED_GAMES_KEY, {
+  writeJson<CompletedGamesRecord>(operationStorageKey(COMPLETED_GAMES_KEY, operation), {
     studentId,
     completedGames
   });
@@ -171,36 +185,43 @@ interface StarUnlockRecord {
   stern2: boolean;
 }
 
-function loadStarUnlocks(): StarUnlockRecord[] {
-  return readJson<StarUnlockRecord[]>(STAR_UNLOCKS_KEY) ?? [];
+function loadStarUnlocks(operation: Operation = "multiply"): StarUnlockRecord[] {
+  return readJson<StarUnlockRecord[]>(operationStorageKey(STAR_UNLOCKS_KEY, operation)) ?? [];
 }
 
-function hasSecondStarUnlock(studentId: string): boolean {
-  return loadStarUnlocks().some((entry) => entry.studentId === studentId && entry.stern2 === true);
+function hasSecondStarUnlock(studentId: string, operation: Operation = "multiply"): boolean {
+  return loadStarUnlocks(operation).some((entry) => entry.studentId === studentId && entry.stern2 === true);
 }
 
-export function unlockSecondStar(studentId: string): HighscoreRecord | null {
-  const unlocks = loadStarUnlocks();
+export function unlockSecondStar(
+  studentId: string,
+  operation: Operation = "multiply"
+): HighscoreRecord | null {
+  const unlocks = loadStarUnlocks(operation);
   const existingUnlock = unlocks.find((entry) => entry.studentId === studentId);
   if (existingUnlock) {
     existingUnlock.stern2 = true;
   } else {
     unlocks.push({ studentId, stern2: true });
   }
-  writeJson(STAR_UNLOCKS_KEY, unlocks);
+  writeJson(operationStorageKey(STAR_UNLOCKS_KEY, operation), unlocks);
 
-  const personalBest = loadPersonalHighscore(studentId);
+  const personalBest = loadPersonalHighscore(studentId, operation);
   if (!personalBest || personalBest.stern2 === true) {
     return personalBest;
   }
 
   const updatedRecord = { ...personalBest, stern2: true };
-  writeJson(HIGHSCORE_KEY, updatedRecord);
+  writeJson(operationStorageKey(HIGHSCORE_KEY, operation), updatedRecord);
   return updatedRecord;
 }
 
-export function loadPersonalHighscore(studentId = loadStudentIdentity().studentId): HighscoreRecord | null {
-  const record = readJson<HighscoreRecord>(HIGHSCORE_KEY);
+export function loadPersonalHighscore(
+  studentId = loadStudentIdentity().studentId,
+  operation: Operation = "multiply"
+): HighscoreRecord | null {
+  const key = operationStorageKey(HIGHSCORE_KEY, operation);
+  const record = readJson<HighscoreRecord>(key);
 
   if (!record || record.studentId !== studentId) {
     return null;
@@ -209,7 +230,7 @@ export function loadPersonalHighscore(studentId = loadStudentIdentity().studentI
   const sanitizedRecord: HighscoreRecord = {
     ...record,
     stern1: record.stern1 === true,
-    stern2: record.stern2 === true || hasSecondStarUnlock(studentId),
+    stern2: record.stern2 === true || hasSecondStarUnlock(studentId, operation),
     stern3: record.stern3 === true
   };
 
@@ -218,7 +239,7 @@ export function loadPersonalHighscore(studentId = loadStudentIdentity().studentI
     || sanitizedRecord.stern2 !== record.stern2
     || sanitizedRecord.stern3 !== record.stern3
   ) {
-    writeJson(HIGHSCORE_KEY, sanitizedRecord);
+    writeJson(key, sanitizedRecord);
   }
 
   return sanitizedRecord;
@@ -228,11 +249,18 @@ export function evaluateResult(
   student: StudentIdentity,
   score: number,
   achievedAtOrStars: string | EarnedStars = new Date().toISOString(),
-  additionalStars: EarnedStars = {}
+  additionalStarsOrOperation: EarnedStars | Operation = {},
+  operationOverride?: Operation
 ): HighscoreEvaluation {
   if (!Number.isInteger(score) || score < 0) {
     throw new Error("Score must be a non-negative integer.");
   }
+
+  const operation: Operation = operationOverride
+    ?? (typeof additionalStarsOrOperation === "string" ? additionalStarsOrOperation : "multiply");
+  const additionalStars: EarnedStars = typeof additionalStarsOrOperation === "string"
+    ? {}
+    : additionalStarsOrOperation;
 
   const achievedAt = typeof achievedAtOrStars === "string"
     ? achievedAtOrStars
@@ -241,12 +269,12 @@ export function evaluateResult(
     ? additionalStars
     : achievedAtOrStars;
 
-  const previousBest = loadPersonalHighscore(student.studentId);
+  const previousBest = loadPersonalHighscore(student.studentId, operation);
   const isNewPersonalBest = previousBest === null || score > previousBest.score;
 
   const mergedStars: EarnedStars = {
     stern1: previousBest?.stern1 === true || earnedStars.stern1 === true,
-    stern2: previousBest?.stern2 === true || earnedStars.stern2 === true || hasSecondStarUnlock(student.studentId),
+    stern2: previousBest?.stern2 === true || earnedStars.stern2 === true || hasSecondStarUnlock(student.studentId, operation),
     stern3: previousBest?.stern3 === true || earnedStars.stern3 === true
   };
 
@@ -272,10 +300,10 @@ export function evaluateResult(
       : previousBest!;
 
   if (isNewPersonalBest || starsChanged) {
-    writeJson(HIGHSCORE_KEY, personalBest);
+    writeJson(operationStorageKey(HIGHSCORE_KEY, operation), personalBest);
   }
 
-  recordCompletedGame(student.studentId, score);
+  recordCompletedGame(student.studentId, score, operation);
 
   return {
     previousBest,
@@ -284,12 +312,16 @@ export function evaluateResult(
   };
 }
 
-export function loadPendingSyncRecords(): PendingSyncRecord[] {
-  return readJson<PendingSyncRecord[]>(SYNC_QUEUE_KEY) ?? [];
+export function loadPendingSyncRecords(operation: Operation = "multiply"): PendingSyncRecord[] {
+  return readJson<PendingSyncRecord[]>(operationStorageKey(SYNC_QUEUE_KEY, operation)) ?? [];
 }
 
-export function queuePendingSyncRecord(record: HighscoreRecord, queuedAt = new Date().toISOString()): void {
-  const queue = loadPendingSyncRecords();
+export function queuePendingSyncRecord(
+  record: HighscoreRecord,
+  queuedAt = new Date().toISOString(),
+  operation: Operation = "multiply"
+): void {
+  const queue = loadPendingSyncRecords(operation);
   const existing = queue.find((entry) => entry.record.studentId === record.studentId);
 
   if (existing) {
@@ -314,25 +346,29 @@ export function queuePendingSyncRecord(record: HighscoreRecord, queuedAt = new D
     queue.push({ record: { ...record }, queuedAt });
   }
 
-  writeJson(SYNC_QUEUE_KEY, queue);
+  writeJson(operationStorageKey(SYNC_QUEUE_KEY, operation), queue);
 }
 
-export function removePendingSyncRecord(studentId: string, score: number): void {
-  const queue = loadPendingSyncRecords();
+export function removePendingSyncRecord(
+  studentId: string,
+  score: number,
+  operation: Operation = "multiply"
+): void {
+  const queue = loadPendingSyncRecords(operation);
   const remaining = queue.filter(
     (entry) => !(entry.record.studentId === studentId && entry.record.score === score)
   );
 
   if (remaining.length === 0) {
-    clearPendingSyncRecords();
+    clearPendingSyncRecords(operation);
     return;
   }
 
-  writeJson(SYNC_QUEUE_KEY, remaining);
+  writeJson(operationStorageKey(SYNC_QUEUE_KEY, operation), remaining);
 }
 
-export function clearPendingSyncRecords(): void {
-  getStorage().removeItem(SYNC_QUEUE_KEY);
+export function clearPendingSyncRecords(operation: Operation = "multiply"): void {
+  getStorage().removeItem(operationStorageKey(SYNC_QUEUE_KEY, operation));
 }
 
 export function resetHighscoreStorageForTests(): void {
